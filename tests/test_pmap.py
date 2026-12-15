@@ -104,6 +104,24 @@ class PmapTest(unittest.TestCase):
         self.assertIn('class="part done pt-done changed linkable"', page)
         self.assertIn("0/4 → 4/4", page)
 
+    def test_checklists_ignore_fenced_examples(self):
+        put(os.path.join(self.repo, "tasks.md"), (
+            "- [x] Real done\n"
+            "````markdown\n"
+            "- [ ] Not a task\n"
+            "```\n"
+            "- [x] Still inside the fence\n"
+            "````\n"
+            "~~~markdown\n"
+            "### Task 12: example heading\n"
+            "~~~\n"
+            "- [ ] Real remaining\n"
+        ))
+        self.pmap("collect", "--no-gh")
+        facts = json.loads(read(os.path.join(self.out, "facts.json")))
+        plan = next(p for p in facts["plans"] if p["path"] == "tasks.md")
+        self.assertEqual((plan["done"], plan["total"], plan["open"]), (1, 2, ["Real remaining"]))
+
     def test_status(self):
         r = self.pmap("status")
         self.assertTrue(r.stdout.startswith("none"))
