@@ -801,6 +801,9 @@ def validate(m):
         need(q, "question", w)
         need(q, "default", w)
         opt(q, "deadline", w, str)
+        deadline = q.get("deadline")
+        if isinstance(deadline, str) and deadline and parse_deadline(deadline, m.get("generated_at")) is None:
+            errs.append(f"{w}.deadline: use an ISO timestamp, MM-DD HH:MM, or HH:MM")
         opt(q, "proposed", w, bool)
         opt(q, "reversible", w, bool)
         opts = q.get("options")
