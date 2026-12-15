@@ -197,19 +197,28 @@ def worktree(repo):
             if len(t) < 4:
                 continue
             code, path = t[:2], t[3:]
+            source = None
             if code[0] in "RC":  # rename/copy: the next token is the source path
+                source = toks[i] if code[0] == "R" and i < len(toks) else None
                 i += 1
-            entries.append((code, path))
+            entries.append((code, path, source))
     fp = {}
-    for code, path in entries[:500]:
+    removed = []
+    for code, path, source in entries[:500]:
+        if source:
+            removed.append(source)
         try:
             st = os.stat(os.path.join(repo, path))
             fp[path] = [code, st.st_mtime_ns, st.st_size]
         except OSError:
             fp[path] = [code, None, None]  # a deletion still differs from an absent baseline entry
-    summary = {"modified": sum(1 for c, _ in entries if c != "??"),
-               "untracked": sum(1 for c, _ in entries if c == "??"),
-               "paths": [p for _, p in entries[:60]]}
+    # A move affects the original module too. Do not overwrite a real
+    # status entry if that original name was independently recreated.
+    for source in removed:
+        fp.setdefault(source, ["D ", None, None])
+    summary = {"modified": sum(1 for c, _, _ in entries if c != "??"),
+               "untracked": sum(1 for c, _, _ in entries if c == "??"),
+               "paths": [p for _, p, _ in entries[:60]]}
     return summary, fp
 
 

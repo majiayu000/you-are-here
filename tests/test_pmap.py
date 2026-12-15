@@ -145,6 +145,22 @@ class PmapTest(unittest.TestCase):
         dl = json.loads(read(os.path.join(self.out, "facts.json")))["delta"]
         self.assertEqual(dl["worktree_changed"], [])
 
+    def test_staged_rename_touches_source_and_destination_modules(self):
+        self.pmap("collect", "--no-gh")
+        self.write_map(MAP)
+        self.pmap("render")
+        os.makedirs(os.path.join(self.repo, "docs"))
+        sh("git", "-C", self.repo, "config", "status.renames", "true")
+        sh("git", "-C", self.repo, "mv", "src/core.py", "docs/core.py")
+        self.pmap("collect", "--no-gh")
+
+        facts = json.loads(read(os.path.join(self.out, "facts.json")))
+        worktree = facts["git"]["worktree"]
+        self.assertEqual(worktree["modified"], 1)
+        self.assertEqual(worktree["paths"], ["docs/core.py"])
+        self.assertEqual(facts["delta"]["worktree_changed"], ["docs/core.py", "src/core.py"])
+        self.assertEqual(facts["delta"]["touched_parts"], {"core": 1, "docs": 1})
+
     def test_github_delta(self):
         sys.path.insert(0, os.path.dirname(PMAP))
         import pmap
