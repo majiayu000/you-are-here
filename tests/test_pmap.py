@@ -210,6 +210,22 @@ class PmapTest(unittest.TestCase):
         for frag in ("waiting_on", "evidence[] or mark inferred", "at most one", "edges[0].why"):
             self.assertIn(frag, r.stdout)
 
+    def test_validate_checks_local_decision_deadlines(self):
+        self.pmap("collect", "--no-gh")
+        m = json.loads(json.dumps(MAP))
+        m["generated_at"] = "2026-10-01T10:00:00+00:00"
+        for value in ("2026-10-09T12:00:00Z", "10-09 12:00", "12:00", "",
+                      "tomorrow", "02-30 12:00", "29:00", "   "):
+            with self.subTest(deadline=value):
+                m["decisions"][0]["deadline"] = value
+                self.write_map(m)
+                result = self.pmap("validate", check=False)
+                if value in ("2026-10-09T12:00:00Z", "10-09 12:00", "12:00", ""):
+                    self.assertEqual(result.returncode, 0, result.stdout)
+                else:
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("deadline: use an ISO timestamp", result.stdout)
+
     def test_page_interactions(self):
         self.pmap("collect", "--no-gh")
         m = json.loads(json.dumps(MAP))
