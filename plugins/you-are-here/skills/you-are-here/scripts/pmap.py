@@ -329,9 +329,20 @@ def plan_kind(rel):
 def checklist(path):
     """(done, total, open items). Without checkboxes, task headings count and done is None (tracked elsewhere)."""
     done, total, open_items, headings = 0, 0, [], []
+    fence = None
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
+                marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line.rstrip("\r\n"))
+                if marker:
+                    mark, suffix = marker.groups()
+                    if fence is None:
+                        fence = mark
+                    elif mark[0] == fence[0] and len(mark) >= len(fence) and not suffix.strip():
+                        fence = None
+                    continue
+                if fence is not None:
+                    continue
                 mm = CHECKBOX.match(line)
                 if not mm:
                     hh = TASK_HEADING.match(line.rstrip())
