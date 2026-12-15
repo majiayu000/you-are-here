@@ -238,10 +238,11 @@
     toastTimer = setTimeout(function () { el.classList.remove("on"); }, 2800);
   }
 
-  // Copy an answer for the agent; the decision shows what was chosen either way.
+  // Show a selected answer only once the text actually reached the clipboard.
   function copyText(text, li, answer) {
     var labels = DATA.labels || {};
     function done(copied) {
+      if (!copied) { toast(labels.copy_failed); return; }
       if (li) {
         li.classList.add("copied-on");
         var chosen = li.querySelector(".chosen");
@@ -250,17 +251,21 @@
         if (accept && copied) accept.textContent = (labels.copied || "") + " ✓";
         var form = li.querySelector(".override-form");
         if (form) form.hidden = true;
+        var override = li.querySelector(".override");
+        if (override) override.setAttribute("aria-expanded", "false");
       }
-      toast(copied ? labels.copied_toast : labels.copy_failed);
+      toast(labels.copied_toast);
     }
     function fallback() {
       var ta = document.createElement("textarea");
+      var previousFocus = document.activeElement;
       var copied = false;
       ta.value = text;
       document.body.appendChild(ta);
       ta.select();
       try { copied = document.execCommand("copy"); } catch (e) {}
       ta.parentNode.removeChild(ta);
+      if (previousFocus && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
       done(copied);
     }
     if (navigator.clipboard && navigator.clipboard.writeText) {
