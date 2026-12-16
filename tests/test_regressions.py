@@ -298,7 +298,7 @@ class Baseline(unittest.TestCase):
         self.assertEqual(pending["github"], baseline["github"])
         self.assertEqual(pmap.github_delta(baseline["github"], {"prs": None, "issues": []}), "no changes")
         self.assertIn("unknown", pmap.github_delta(baseline["github"], {"prs": None}))
-        self.assertIn("prs_gone", pmap.github_delta(baseline["github"], {"prs": []}))
+        self.assertIn("prs_no_longer_listed", pmap.github_delta(baseline["github"], {"prs": []}))
 
     def test_rerender_preserves_last_change_and_next_update_advances_it(self):
         self.r.cycle()
