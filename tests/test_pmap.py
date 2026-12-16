@@ -122,6 +122,22 @@ class PmapTest(unittest.TestCase):
         plan = next(p for p in facts["plans"] if p["path"] == "tasks.md")
         self.assertEqual((plan["done"], plan["total"], plan["open"]), (1, 2, ["Real remaining"]))
 
+    def test_recent_commits_keep_distinct_shas_with_the_same_subject(self):
+        for _ in range(7):
+            sh("git", "-C", self.repo, "commit", "--allow-empty", "-qm", "Refresh examples")
+        result = sh("git", "-C", self.repo, "log", "-7", "--format=%h")
+        shas = [s[:7] for s in result.stdout.splitlines()]
+        self.assertEqual(len(set(shas)), 7)
+
+        self.pmap("collect", "--no-gh")
+        self.write_map(MAP)
+        self.pmap("render")
+        page = read(os.path.join(self.out, "index.html"))
+        recent = page.split('<ul class="commits">', 1)[1].split("</ul>", 1)[0]
+        shown = [item.partition("</span> ")[2].split(" ", 1)[0] for item in recent.split("</li>")[:-1]]
+        self.assertEqual(shown, shas[:6])
+
+
     def test_status(self):
         r = self.pmap("status")
         self.assertTrue(r.stdout.startswith("none"))
@@ -285,6 +301,24 @@ class PmapTest(unittest.TestCase):
         self.pmap("render")
         self.pmap("render")
         self.assertNotIn('id="scrub"', read(os.path.join(self.out, "index.html")))
+
+    def test_render_table_keeps_zero_and_false_distinct_from_blank(self):
+        self.pmap("collect", "--no-gh")
+        self.write_map({**MAP, "panels": [{
+            "title": "Checklist totals",
+            "kind": "table",
+            "columns": ["Count", "Enabled", "Not collected", "Note"],
+            "rows": [[0, False, None, ""], [2, True, None, "Ready"]],
+        }]})
+        self.pmap("render")
+        page = read(os.path.join(self.out, "index.html"))
+        body = page.split("</thead><tbody>", 1)[1].split("</tbody>", 1)[0]
+        self.assertEqual(
+            body,
+            "<tr><td>0</td><td>False</td><td></td><td></td></tr>"
+            "<tr><td>2</td><td>True</td><td></td><td>Ready</td></tr>",
+        )
+
 
     def test_fork_validation(self):
         self.pmap("collect", "--no-gh")
