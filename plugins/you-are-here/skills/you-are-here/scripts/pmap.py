@@ -224,7 +224,7 @@ def worktree(repo):
 
 def log_commits(repo, rng, warnings):
     fmt = "%x02%h%x03%cI%x03%D%x03%s"
-    ok, log = git(repo, "log", *rng, "--name-only", f"--format={fmt}", timeout=60)
+    ok, log = git(repo, "log", *rng, "--no-renames", "--name-only", f"--format={fmt}", timeout=60)
     if not ok:
         warnings.append(f"git log failed: {log[:200]}")
         return []
@@ -2161,13 +2161,6 @@ def cmd_auto(a):
     print(json.dumps(cfg))
 
 
-def pending_answer_lines(d):
-    """Decisions the user answered after the last render."""
-    since = (load_json(os.path.join(d, "state.json"), {}) or {}).get("last_render") or ""
-    return [f"User answered (not yet on the map): {x.get('question')} -> {x.get('answer')}"
-            for x in load_answers(d) if (x.get("at") or "") >= since]
-
-
 def summary_records(repo, d):
     """The current map in a few records (a multiline answer stays one record), for hooks at session start."""
     m = load_json(os.path.join(d, "map.json"))
@@ -2183,12 +2176,15 @@ def summary_records(repo, d):
                 if fail.get("paused") else f"Next automatic try no earlier than {fail.get('retry_after')}.")
         lines.append(f"Background refresh failed {fail.get('failures') or 1}x in a row "
                      f"(last {fail.get('finished_at')}): {fail['error']}. {then}")
+    answers = load_answers(d)
+    pending = [f"User answered (not yet on the map): {x.get('question')} -> {x.get('answer')}"
+               for x in answers if (x.get("at") or "") >= st["last_render"]]
     as_of = fmt_time(st.get("last_render")) or "an unknown time"
     if st.get("severe"):
         lines.append(f"The map was last updated {as_of} and is too far behind to quote: do not treat its headline, "
                      "PR/CI state, progress or decisions as current. Refresh it with the you-are-here skill before "
                      "relying on it.")
-        lines += pending_answer_lines(d)  # newer than the map, so still worth passing on
+        lines += pending  # newer than the map, so still worth passing on
         return lines
     if isinstance(m.get("headline"), str):
         lines.append(f"Headline (as of {as_of}): {m['headline']}")
@@ -2202,12 +2198,13 @@ def summary_records(repo, d):
     ns = m.get("next_step") if isinstance(m.get("next_step"), dict) else {}
     if ns.get("title"):
         lines.append(f"Next step ({ns.get('owner') or 'unassigned'}): {ns['title']}")
-    for q in (m.get("decisions") or [])[:4]:
-        if isinstance(q, dict) and q.get("question"):
-            mode = f"default '{q.get('default')}' goes ahead {q.get('deadline')}" if q.get("deadline") and q.get("reversible") is True \
-                else f"waits for the user (default '{q.get('default')}')"
-            lines.append(f"Decision: {q['question']} - {mode}")
-    lines += pending_answer_lines(d)
+    questions = [q for q in m.get("decisions") or []
+                 if isinstance(q, dict) and q.get("question") and not answer_for(q, answers)]
+    for q in questions[:4]:
+        mode = f"default '{q.get('default')}' goes ahead {q.get('deadline')}" if q.get("deadline") and q.get("reversible") is True \
+            else f"waits for the user (default '{q.get('default')}')"
+        lines.append(f"Decision: {q['question']} - {mode}")
+    lines += pending
     stuck = [p.get("name") for p in m.get("parts") or [] if isinstance(p, dict) and p.get("status") == "stuck"]
     if stuck:
         lines.append(f"Stuck: {', '.join(map(str, stuck))}")
