@@ -1108,7 +1108,7 @@ class R:
         self.web, self.shas = web, shas
 
     def __call__(self, s):
-        raw = str(s or "")
+        raw = "" if s is None else str(s)
         links = []
 
         def keep(m):  # long URLs become short labels; the full URL stays in the link
@@ -1765,11 +1765,11 @@ def render_html(m, facts, marks, change_lines, style, prev_time, frames=None, an
         cl = "".join(rows)
     else:
         cl = f'<li class="muted">{L["nothing_new"] if prev_time else L["first_run"]}</li>'
-    seen_subjects, commits = set(), []
+    seen_shas, commits = set(), []
     for c in ((facts or {}).get("git") or {}).get("commits") or []:
-        if c.get("subject") in seen_subjects:
+        if c["sha"] in seen_shas:
             continue
-        seen_subjects.add(c.get("subject"))
+        seen_shas.add(c["sha"])
         commits.append(c)
     commits = commits[:6]
     cm = "".join(f'<li><span class="t">{fmt_time(c["date"])}</span> {r(c["sha"][:7])} {r(c["subject"])}</li>'
