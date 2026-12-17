@@ -988,7 +988,7 @@ def diff_maps(prev, cur):
     old = {p["id"]: p for p in (prev.get("parts") or [])}
     marks, lines = {}, []
     for p in (cur.get("parts") or []):
-        o = old.get(p["id"])
+        o = old.pop(p["id"], None)
         if not o:
             marks[p["id"]] = L["new"]
             lines.append(("new", f"{p['name']}: {L['new']}"))
@@ -1005,9 +1005,8 @@ def diff_maps(prev, cur):
             marks[p["id"]] = " · ".join(bits)
             kind = p["status"] if o.get("status") != p["status"] else "in_progress"
             lines.append((kind, f"{p['name']}: {' · '.join(bits)}"))
-    for pid, o in old.items():
-        if pid not in {p["id"] for p in (cur.get("parts") or [])}:
-            lines.append(("not_started", f"{o['name']}: {L['removed']}"))
+    for o in old.values():  # unmatched parts, in their previous display order
+        lines.append(("not_started", f"{o['name']}: {L['removed']}"))
     om = {s["name"]: s.get("status") for s in (prev.get("milestones") or [])}
     for s in (cur.get("milestones") or []):
         if s["name"] in om and om[s["name"]] != s.get("status"):
@@ -1424,7 +1423,7 @@ def build_frames(history_dir, current):
             _, lines = diff_maps(prev_m, item)
             fr["changes"] = [t for _, t in lines]
         fields = ("parts", "milestones", "headline", "next_step", "chain", "decisions")
-        same = frames and all(frames[-1][k] == fr[k] for k in fields)
+        same = frames and not fr["changes"] and all(frames[-1][k] == fr[k] for k in fields)
         if same:
             fr["changes"] = frames[-1]["changes"]
             frames[-1] = fr
