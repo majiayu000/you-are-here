@@ -66,9 +66,9 @@ def git(repo, *args, timeout=30, strip=True):
     return run(["git", "-C", repo, "-c", "core.quotepath=off", *args], timeout=timeout, env=GIT_ENV, strip=strip)
 
 
-def load_json(path, default=None):
+def load_json(path, default=None, *, encoding="utf-8"):
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding=encoding) as f:
             return json.load(f)
     except (OSError, ValueError):
         return default
@@ -241,8 +241,8 @@ def log_commits(repo, rng, warnings):
 def new_commit_range(repo, baseline, state, warnings):
     """Revisions for `git log`: everything reachable from the current refs but not from the last map's refs."""
     refs = list(ref_shas(repo).values())
-    if not refs:
-        return None
+    if not refs or baseline.get("refs") == {}:  # an explicitly empty baseline covered no commits
+        return refs or None
     old = [s for s in (baseline.get("refs") or {}).values() if git(repo, "cat-file", "-e", s + "^{commit}")[0]]
     if old:
         return refs + ["--not"] + old
@@ -331,7 +331,7 @@ def checklist(path):
     done, total, open_items, headings = 0, 0, [], []
     fence = None
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             for line in f:
                 marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line.rstrip("\r\n"))
                 if marker:
@@ -362,7 +362,7 @@ def checklist(path):
 
 
 def taskmaster(path):
-    data = load_json(path)
+    data = load_json(path, encoding="utf-8-sig")
     if isinstance(data, dict) and "tasks" not in data:  # tagged format: {"master": {"tasks": [...]}}
         data = next((v for v in data.values() if isinstance(v, dict) and isinstance(v.get("tasks"), list)), {})
     tasks = (data or {}).get("tasks") if isinstance(data, dict) else None
