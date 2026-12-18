@@ -47,14 +47,24 @@ class GitHubDelta(unittest.TestCase):
                     self.assertEqual(pmap.github_delta(unavailable, old),
                                      "unknown (no comparable GitHub collections)")
 
-    def test_successful_empty_lists_report_real_closures(self):
+    def test_successful_empty_lists_do_not_prove_closure(self):
         delta = pmap.github_delta(SNAPSHOT, {key: [] for key in SNAPSHOT})
-        self.assertEqual(delta, {"prs_gone": ["#1 PR (merged or closed)"], "issues_closed": ["#2"]})
+        self.assertEqual(delta, {"prs_no_longer_listed": ["#1 PR"], "issues_no_longer_listed": ["#2"]})
 
     def test_partial_failure_keeps_successful_collection_changes(self):
-        self.assertEqual(pmap.github_delta(SNAPSHOT, {"issues": []}), {"issues_closed": ["#2"]})
+        self.assertEqual(pmap.github_delta(SNAPSHOT, {"issues": []}), {"issues_no_longer_listed": ["#2"]})
         self.assertEqual(pmap.github_delta(SNAPSHOT, {"prs": []}),
-                         {"prs_gone": ["#1 PR (merged or closed)"]})
+                         {"prs_no_longer_listed": ["#1 PR"]})
+
+    def test_legacy_full_window_cannot_prove_an_item_opened_or_closed(self):
+        for key, size in (("issues", 30), ("prs", 20)):
+            with self.subTest(key=key):
+                old = {key: [{"number": n, "title": "old"} for n in range(size)]}
+                new = {key: [{"number": n, "title": "new"} for n in range(1, size + 1)]}
+                delta = pmap.github_delta(old, new)
+                self.assertEqual(set(delta), {key + "_newly_listed", key + "_no_longer_listed"})
+                self.assertEqual(delta[key + "_newly_listed"], [f"#{size} new"])
+                self.assertNotIn("merged", str(delta))
 
 
 class GitHubBaseline(unittest.TestCase):
@@ -77,6 +87,8 @@ class GitHubBaseline(unittest.TestCase):
                 return False, "HTTP 403: unavailable"
             if isinstance(response, str):
                 return True, response  # simulate a successful command with unreadable JSON
+            if args[1] in ("issue", "pr"):
+                response = response[:int(args[args.index("--limit") + 1])]
             return True, json.dumps(response)
 
         with mock.patch.object(pmap.shutil, "which", return_value="gh" if installed else None), \
@@ -97,6 +109,38 @@ class GitHubBaseline(unittest.TestCase):
         self.render()
         return self.baseline()
 
+    def test_window_churn_is_not_a_closure_or_an_opening(self):
+        exact = copy.deepcopy(RESPONSES)
+        for key, limit in (("issue", 30), ("pr", 20)):
+            exact[key] = [dict(RESPONSES[key][0], number=n) for n in range(limit, 0, -1)]
+        self.collect(exact)
+        self.render()
+        overflow = copy.deepcopy(exact)
+        for key in ("issue", "pr"):
+            overflow[key].insert(0, dict(RESPONSES[key][0], number=99))
+        overflow["pr"][1]["reviewDecision"] = "CHANGES_REQUESTED"
+        facts = self.collect(overflow)
+        self.assertEqual(len(facts["github"]["issues"]), 30)
+        self.assertEqual(len(facts["github"]["prs"]), 20)
+        delta = facts["delta"]["github"]
+        self.assertEqual(delta["prs_opened"], ["#99 PR"])
+        self.assertEqual(delta["issues_opened"], ["#99 Issue"])
+        self.assertIn("prs_changed", delta)
+        self.assertNotIn("prs_gone", delta)
+        self.assertNotIn("issues_closed", delta)
+        self.assertEqual(delta["prs_no_longer_listed"], ["#1 PR"])
+        self.assertEqual(delta["issues_no_longer_listed"], ["#1"])
+        self.render()
+        self.collect(dict(overflow, issue=None, pr=None))
+        self.render()  # unavailable collections must retain the last success and its limits
+        delta = self.collect(exact)["delta"]["github"]
+        self.assertNotIn("prs_opened", delta)
+        self.assertNotIn("issues_opened", delta)
+        self.assertEqual(delta["prs_newly_listed"], ["#1 PR"])
+        self.assertEqual(delta["issues_newly_listed"], ["#1 Issue"])
+        self.assertEqual(delta["prs_no_longer_listed"], ["#99 PR"])
+        self.assertEqual(delta["issues_no_longer_listed"], ["#99"])
+
     def test_collector_distinguishes_failure_from_empty_success(self):
         for failure in (None, "not JSON"):
             with self.subTest(failure=failure):
@@ -106,7 +150,7 @@ class GitHubBaseline(unittest.TestCase):
                 self.assertTrue(any("gh issue list" in warning for warning in facts["warnings"]))
 
     def test_partial_failure_preserves_only_missing_collection_until_recovery(self):
-        for failed, changed, gone in (("issue", "pr", "prs_gone"), ("pr", "issue", "issues_closed")):
+        for failed, changed, gone in (("issue", "pr", "prs_no_longer_listed"), ("pr", "issue", "issues_no_longer_listed")):
             with self.subTest(failed=failed):
                 before = self.seed()
                 responses = dict(RESPONSES, **{failed: None, changed: []})
@@ -162,7 +206,7 @@ class GitHubBaseline(unittest.TestCase):
         recovered["run"][0]["databaseId"] = 4
         delta = self.collect(recovered)["delta"]["github"]
         self.assertEqual(delta, {"prs_changed": ["#1: review: APPROVED -> CHANGES_REQUESTED"],
-                                 "issues_closed": ["#2"], "new_ci_runs": ["CI abc1234: success"]})
+                                 "issues_no_longer_listed": ["#2"], "new_ci_runs": ["CI abc1234: success"]})
         self.render()
         self.assertEqual(self.collect(recovered)["delta"]["github"], "no changes")
 

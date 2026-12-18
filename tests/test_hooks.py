@@ -14,6 +14,8 @@ HOOK = os.path.join(PLUGIN, "hooks", "yah_hook.py")
 sys.path.insert(0, HERE)
 from test_pmap import MAP, put, read, sh  # noqa: E402
 from test_regressions import Repo  # noqa: E402
+sys.path.insert(0, os.path.dirname(HOOK))
+from yah_hook import bg_running  # noqa: E402
 
 FAKE = """#!/bin/sh
 # fake agent CLI: record how it was called, then exit
@@ -36,6 +38,11 @@ class Hooks(unittest.TestCase):
         self.out = os.path.realpath(os.path.join(self.r.dir, ".project-map"))  # hooks use the default output dir
 
     def tearDown(self):
+        # the detached --bg-run wrapper keeps writing into the map dir after the fake CLI exits;
+        # removing the temp dir under it races ("Directory not empty"), so wait for it first
+        end = time.time() + 10
+        while time.time() < end and bg_running(self.out):
+            time.sleep(0.05)
         self.tmp.cleanup()
 
     def env(self, **extra):
