@@ -29,6 +29,8 @@ import tempfile
 import time
 import urllib.parse
 
+from pmap_github_delta import GITHUB_LIMITS, github_delta
+
 SCHEMA_VERSION = 1
 PART_STATUS = ("done", "in_progress", "not_started", "stuck")
 MS_STATUS = ("done", "current", "future")
@@ -442,22 +444,30 @@ def collect_github(repo_arg, warnings):
             warnings.append(f"gh {what}: unreadable output")
             return None
 
+    def window(key, rows):
+        # Ask gh for one extra row: exactly N items can still be a complete snapshot.
+        limit = GITHUB_LIMITS[key]
+        g[key + "_truncated"] = len(rows) > limit
+        if g[key + "_truncated"]:
+            warnings.append(f"GitHub {key}: showing only the first {limit} open items")
+        return rows[:limit]
+
     R = ["-R", repo_arg]
     g = {}
     info = gh_json(["repo", "view", repo_arg, "--json", "defaultBranchRef"], "repo view")
     default = ((info or {}).get("defaultBranchRef") or {}).get("name")
     g["default_branch"] = default
-    issues = gh_json(["issue", "list", *R, "--state", "open", "--limit", "30",
+    issues = gh_json(["issue", "list", *R, "--state", "open", "--limit", str(GITHUB_LIMITS["issues"] + 1),
                       "--json", "number,title,labels,updatedAt"], "issue list")
     if issues is not None:
         g["issues"] = [{"number": i["number"], "title": i["title"], "updated": i["updatedAt"],
-                        "labels": [l["name"] for l in i.get("labels") or []]} for i in issues]
-    prs = gh_json(["pr", "list", *R, "--state", "open", "--limit", "20", "--json",
+                        "labels": [l["name"] for l in i.get("labels") or []]} for i in window("issues", issues)]
+    prs = gh_json(["pr", "list", *R, "--state", "open", "--limit", str(GITHUB_LIMITS["prs"] + 1), "--json",
                    "number,title,headRefName,isDraft,reviewDecision,mergeStateStatus,statusCheckRollup,updatedAt"],
                   "pr list", timeout=25)
     if prs is not None:
         g["prs"] = []
-        for p in prs:
+        for p in window("prs", prs):
             checks = {"pass": 0, "fail": 0, "pending": 0}
             for c in p.get("statusCheckRollup") or []:
                 v = (c.get("conclusion") or c.get("state") or c.get("status") or "").upper()
@@ -479,37 +489,6 @@ def collect_github(repo_arg, warnings):
                                          "created": r["createdAt"], "sha": r["headSha"][:7], "event": r["event"]}
                                         for r in runs]
     return g
-
-
-def github_delta(old, new):
-    """Compare only GitHub collections that succeeded in both snapshots."""
-    comparable = {k for k in ("prs", "issues", "default_branch_runs")
-                  if old.get(k) is not None and new.get(k) is not None}
-    if not comparable:
-        return "unknown (no comparable GitHub collections)"
-    out = {}
-    if "prs" in comparable:
-        op = {p["number"]: p for p in old["prs"]}
-        np_ = {p["number"]: p for p in new["prs"]}
-        out["prs_opened"] = [f"#{n} {np_[n]['title']}" for n in sorted(np_.keys() - op.keys())]
-        out["prs_gone"] = [f"#{n} {op[n]['title']} (merged or closed)" for n in sorted(op.keys() - np_.keys())]
-        changed = []
-        for n in sorted(np_.keys() & op.keys()):
-            a, b = op[n], np_[n]
-            bits = [f"{k}: {a.get(k)} -> {b.get(k)}" for k in ("checks", "review", "merge_state", "draft") if a.get(k) != b.get(k)]
-            if bits:
-                changed.append(f"#{n}: " + "; ".join(bits))
-        out["prs_changed"] = changed
-    if "issues" in comparable:
-        oi = {i["number"] for i in old["issues"]}
-        ni = {i["number"]: i for i in new["issues"]}
-        out["issues_opened"] = [f"#{n} {ni[n]['title']}" for n in sorted(ni.keys() - oi)]
-        out["issues_closed"] = [f"#{n}" for n in sorted(oi - ni.keys())]
-    if "default_branch_runs" in comparable:
-        seen = {r["id"] for r in old["default_branch_runs"]}
-        out["new_ci_runs"] = [f"{r['workflow']} {r['sha']}: {r['conclusion'] or r['status']}"
-                              for r in new["default_branch_runs"] if r["id"] not in seen]
-    return {k: v for k, v in out.items() if v} or "no changes"
 
 
 def clean_path(x):
@@ -988,7 +967,7 @@ def diff_maps(prev, cur):
     old = {p["id"]: p for p in (prev.get("parts") or [])}
     marks, lines = {}, []
     for p in (cur.get("parts") or []):
-        o = old.get(p["id"])
+        o = old.pop(p["id"], None)
         if not o:
             marks[p["id"]] = L["new"]
             lines.append(("new", f"{p['name']}: {L['new']}"))
@@ -1005,9 +984,8 @@ def diff_maps(prev, cur):
             marks[p["id"]] = " · ".join(bits)
             kind = p["status"] if o.get("status") != p["status"] else "in_progress"
             lines.append((kind, f"{p['name']}: {' · '.join(bits)}"))
-    for pid, o in old.items():
-        if pid not in {p["id"] for p in (cur.get("parts") or [])}:
-            lines.append(("not_started", f"{o['name']}: {L['removed']}"))
+    for o in old.values():  # unmatched parts, in their previous display order
+        lines.append(("not_started", f"{o['name']}: {L['removed']}"))
     om = {s["name"]: s.get("status") for s in (prev.get("milestones") or [])}
     for s in (cur.get("milestones") or []):
         if s["name"] in om and om[s["name"]] != s.get("status"):
@@ -1424,7 +1402,7 @@ def build_frames(history_dir, current):
             _, lines = diff_maps(prev_m, item)
             fr["changes"] = [t for _, t in lines]
         fields = ("parts", "milestones", "headline", "next_step", "chain", "decisions")
-        same = frames and all(frames[-1][k] == fr[k] for k in fields)
+        same = frames and not fr["changes"] and all(frames[-1][k] == fr[k] for k in fields)
         if same:
             fr["changes"] = frames[-1]["changes"]
             frames[-1] = fr
