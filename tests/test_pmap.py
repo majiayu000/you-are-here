@@ -207,9 +207,9 @@ class PmapTest(unittest.TestCase):
                "default_branch_runs": [{"id": 10, "workflow": "CI", "sha": "abc1234", "conclusion": "success", "status": "completed"}, {"id": 9}]}
         d = pmap.github_delta(old, new)
         self.assertEqual(d["prs_opened"], ["#3 c"])
-        self.assertEqual(d["prs_gone"], ["#2 b (merged or closed)"])
+        self.assertEqual(d["prs_no_longer_listed"], ["#2 b"])
         self.assertIn("checks", d["prs_changed"][0])
-        self.assertEqual(d["issues_closed"], ["#5"])
+        self.assertEqual(d["issues_no_longer_listed"], ["#5"])
         self.assertEqual(d["new_ci_runs"], ["CI abc1234: success"])
         self.assertEqual(pmap.github_delta(new, new), "no changes")
 

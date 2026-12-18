@@ -141,9 +141,21 @@ The same rules apply in every agent, so maps from Claude, Codex and Grok look an
 
 - git: commits (including the upstream branch), tags, branches, and uncommitted edits;
 - GitHub (optional, through `gh`, read-only): open issues, open PRs with their checks and review
-  state, and CI runs on the default branch;
+  state, and CI runs on the default branch. The map keeps up to 30 issues and 20 PRs;
 - plan files the project already keeps: spec-kit and Kiro `tasks.md`, Taskmaster `tasks.json`,
   Codex ExecPlans (`PLANS.md`), and checklists in `TODO.md` or `ROADMAP.md`.
+
+A missing item in an open list is not proof of closure or merge. Verify its state directly
+before marking it done. Readers of the previously undocumented `facts.json` → `delta.github`
+keys should migrate as follows:
+
+- `issues_closed` → `issues_no_longer_listed`; `prs_gone` → `prs_no_longer_listed`.
+  Neither new key confirms a state change.
+- After a truncated list, `issues_newly_listed` and `prs_newly_listed` replace
+  `issues_opened` and `prs_opened` respectively. The previous list may have omitted the item.
+
+As before, empty keys are omitted and unavailable collections are not compared. This does not
+change the `map.json` schema.
 
 `scripts/pmap.py` (Python 3.8+, stdlib only) collects these facts, diffs them against the last map,
 validates what the agent writes and renders the page. The agent supplies the judgment: what the

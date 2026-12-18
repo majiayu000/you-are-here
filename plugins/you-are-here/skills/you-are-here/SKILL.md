@@ -88,8 +88,11 @@ pr and run list). It writes only inside the output dir and holds a lock there wh
    - `incremental` mode: read the previous `map.json` and `facts.json → delta`. It lists
      `touched_parts` (new commits and uncommitted edits mapped onto each part's `paths`),
      `unmapped_files`, `worktree_changed`, `new_tags`, `plans` (progress changes) and `github`
-     (PRs opened, merged or changed, issues, new CI runs). Re-examine what the delta names, plus a
-     chain node whose state lives elsewhere. Carry everything else over; don't re-read the repo.
+     (changes to the listed open PRs and issues, plus new CI runs). The open lists are bounded:
+     an item leaving the list is not proof of closure or merge, and an item returning after
+     truncation is not necessarily newly opened. Require explicit state evidence before reporting
+     a closure or merge. Re-examine what the delta names, plus a chain node whose state lives
+     elsewhere. Carry everything else over; don't re-read the repo.
    - Both modes: `facts.json → answers` holds the user's answers to decisions since the last map.
      Apply each one: drop or update the decision, and follow the answer in the chain and next step.
    - Trace the named goal through its prerequisites using plans, acceptance records and relevant
