@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import re
 from pathlib import Path
 
 
@@ -49,15 +50,39 @@ def summarize_requests(requests):
                        for name, items in sorted(models.items())]}
 
 
+def timestamp_instant(raw):
+    if not isinstance(raw, str):
+        return None
+    # fromisoformat on Python 3.8 only accepts three or six fractional digits.
+    # Compare whole seconds and the fractional remainder independently to
+    # preserve the ordering of even sub-microsecond timestamp spellings.
+    fraction = re.search(r"(?<=\d{2}:\d{2}:\d{2})[.,]([0-9]+)(?=Z$|[+-]\d{2}:?\d{2}$|$)", raw)
+    digits = fraction[1].rstrip('0') if fraction else ''
+    if fraction:
+        raw = raw[:fraction.start()] + raw[fraction.end():]
+    try:
+        stamp = datetime.fromisoformat(raw[:-1] + '+00:00' if raw.endswith('Z') else raw)
+    except ValueError:
+        return None
+    return (stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=timezone.utc), digits)
+
+
 def claude_session(path):
     path = Path(path).resolve()
     children = sorted(path.with_suffix('').joinpath('subagents').glob('*.jsonl'))
-    requests, stamps, missing_usage, raw_usage = {}, [], set(), 0
+    requests, missing_usage, raw_usage = {}, set(), 0
+    first = last = None
     for log in [path, *children]:
         for line, row in rows(log):
             kind, message = row.get('type'), row.get('message') or {}
-            if log == path and row.get('timestamp') and kind in ('user', 'assistant', 'system'):
-                stamps.append(row['timestamp'])
+            if log == path and kind in ('user', 'assistant', 'system'):
+                raw = row.get('timestamp')
+                stamp = timestamp_instant(raw)
+                if stamp is not None:
+                    if first is None or stamp < first[0]:
+                        first = (stamp, raw)
+                    if last is None or stamp > last[0]:
+                        last = (stamp, raw)
             if kind != 'assistant' or message.get('model') == '<synthetic>':
                 continue
             key, usage = message.get('id'), message.get('usage')
@@ -67,7 +92,7 @@ def claude_session(path):
             elif key:
                 missing_usage.add(key)
     return {'provider': 'Claude Code', 'session_id': path.stem, 'source': str(path),
-            'start': min(stamps) if stamps else None, 'end': max(stamps) if stamps else None,
+            'start': first[1] if first else None, 'end': last[1] if last else None,
             'subagents': len(children), 'usage_available': bool(requests),
             'raw_usage_rows': raw_usage, 'duplicate_usage_rows': raw_usage - len(requests),
             'missing_usage_requests': len(missing_usage - requests.keys()), **summarize_requests(requests)}

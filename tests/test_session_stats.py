@@ -74,6 +74,36 @@ class SessionStatsTest(unittest.TestCase):
             self.assertEqual(result['subagents'], 1)
             self.assertNotIn('please build', json.dumps(result))
 
+    def test_claude_bounds_compare_instants_not_timestamp_strings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'session.jsonl'
+            first = '2026-09-24T08:00:00+08:00'
+            last = '2026-09-24T00:01:00.51234561Z'
+            put(path, [
+                response('one', {'input_tokens': 10, 'output_tokens': 4}),
+                {'type': 'user', 'timestamp': first},
+                {'type': 'system', 'timestamp': '2026-09-24T00:01:00.5Z'},
+                {'type': 'system', 'timestamp': '2026-09-24T00:01:00.5123Z'},
+                {'type': 'system', 'timestamp': '2026-09-24T00:01:00.5123456Z'},
+                {'type': 'system', 'timestamp': last},
+                {'type': 'user', 'timestamp': 'not an ISO timestamp'},
+            ])
+            put(path.with_suffix('') / 'subagents/agent-child.jsonl',
+                [{'type': 'user', 'timestamp': '2026-08-22T00:00:00Z'}])
+            report = stats.claude_session(path)
+            self.assertEqual((report['start'], report['end']), (first, last))
+            self.assertEqual(report['tokens']['total'], 14)
+            self.assertEqual(report['subagents'], 1)
+
+    def test_claude_bounds_keep_first_spelling_of_equal_instants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'session.jsonl'
+            first = '2026-09-24T00:00:00.12Z'
+            put(path, [{'type': 'user', 'timestamp': first},
+                       {'type': 'system', 'timestamp': '2026-09-24T08:00:00.1200+08:00'}])
+            report = stats.claude_session(path)
+            self.assertEqual((report['start'], report['end']), (first, first))
+
     def test_codex_turn_scope_cache_and_cumulative_reconciliation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'run.jsonl'
