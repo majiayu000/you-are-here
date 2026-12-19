@@ -191,6 +191,29 @@ class DependencyMap(unittest.TestCase):
         self.assertNotIn('<svg class="dependency-graph"', self.page(m))
 
 
+class PlanOrdering(unittest.TestCase):
+    def test_collect_limits_to_newest_plans_even_within_one_minute(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = Repo(tmp)
+            r.commit("README.md", "synthetic fixture", "init")
+            for i in range(31):
+                directory = os.path.join(r.dir, "%02d" % i)
+                os.mkdir(directory)
+                path = os.path.join(directory, "tasks.md")
+                put(path, "- [ ] work\n")
+                # Identical rendered minute; last two share the exact mtime.
+                sec = 1767225600 + min(i, 29)
+                os.utime(path, (sec, sec))
+            r.pmap("collect", "--no-gh")
+            plans = r.facts()["plans"]
+            self.assertEqual(len(plans), 30)
+            self.assertEqual(len({p["modified"] for p in plans}), 1)
+            self.assertEqual([p["path"] for p in plans],
+                             ["29/tasks.md", "30/tasks.md"] +
+                             ["%02d/tasks.md" % i for i in range(28, 0, -1)])
+            self.assertTrue(all(p["total"] == 1 and p["done"] == 0 for p in plans))
+
+
 class Worktree(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

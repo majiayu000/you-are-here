@@ -384,8 +384,8 @@ def collect_plans(repo):
     if os.path.isfile(tm):
         r = taskmaster(tm)
         if r:
-            plans.append({"source": "taskmaster", "path": ".taskmaster/tasks/tasks.json",
-                          "done": r[0], "total": r[1], "open": r[2]})
+            plans.append((float("-inf"), {"source": "taskmaster", "path": ".taskmaster/tasks/tasks.json",
+                                          "done": r[0], "total": r[1], "open": r[2]}))
     for root, dirs, files in os.walk(repo):
         rel_root = os.path.relpath(root, repo)
         depth = 0 if rel_root == "." else rel_root.count(os.sep) + 1
@@ -402,11 +402,11 @@ def collect_plans(repo):
             full = os.path.join(root, name)
             r = checklist(full)
             if r and r[1]:
-                plans.append({"source": kind, "path": rel, "done": r[0], "total": r[1], "open": r[2],
-                              "modified": dt.datetime.fromtimestamp(os.path.getmtime(full)).astimezone()
-                              .isoformat(timespec="minutes")})
-    plans.sort(key=lambda p: p.get("modified") or "", reverse=True)  # active plans first
-    plans = plans[:30]
+                stat = os.stat(full)
+                modified = dt.datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(timespec="minutes")
+                plans.append((stat.st_mtime_ns, {"source": kind, "path": rel, "done": r[0],
+                                                "total": r[1], "open": r[2], "modified": modified}))
+    plans = [p for _, p in sorted(plans, key=lambda entry: entry[0], reverse=True)[:30]]
     for p in plans:
         if p["done"] is None:
             p["note"] = "no checkboxes: tasks listed as headings, completion tracked elsewhere"
