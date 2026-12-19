@@ -267,6 +267,19 @@ class Worktree(unittest.TestCase):
         self.assertEqual(dl["worktree_changed"], ["src/core.py"])
         self.assertEqual(dl["touched_parts"], {"core": 1})
 
+    def test_committed_move_maps_both_modules_with_rename_detection(self):
+        self.r.cycle()
+        sh("git", "-C", self.r.dir, "config", "diff.renames", "true")
+        os.makedirs(os.path.join(self.r.dir, "docs"))
+        sh("git", "-C", self.r.dir, "mv", "src/core.py", "docs/core.py")
+        sh("git", "-C", self.r.dir, "commit", "-qm", "move example", env=self.r.env)
+        self.r.pmap("collect", "--no-gh")
+        facts = self.r.facts()
+        self.assertEqual(facts["delta"]["worktree_changed"], [])
+        self.assertEqual(facts["git"]["changed_files"], ["docs/core.py", "src/core.py"])
+        self.assertEqual(facts["delta"]["touched_parts"], {"core": 1, "docs": 1})
+        self.assertEqual(facts["delta"]["untouched_parts"], [])
+
     def test_unicode_and_space_paths(self):
         self.r.cycle()
         self.r.commit("src/另一个 文件.py", "w\n", "unicode commit")
@@ -535,6 +548,25 @@ class Index(unittest.TestCase):
             self.assertEqual(page.count('<span class="c you">'), 1)
             self.assertIn('<span class="c you"><b>1</b>', page)
             self.assertEqual(pmap.index_row(pending.dir)["waits"], 1)
+
+    def test_summary_only_lists_unanswered_decisions_up_to_the_limit(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = self.make_map(t, "summary", [
+                {"id": "manual", "question": "Manual?", "default": "no"},
+                {"question": "Compact?", "default": "no", "reversible": True,
+                 "deadline": "2099-01-01T00:00:00+00:00"},
+                *[{"question": f"Open {i}?", "default": "no"} for i in range(5)],
+            ])
+            answers = [
+                {"id": "manual", "question": "Old phrasing?", "answer": "yes", "at": "2000-01-01T00:00:00+00:00"},
+                {"question": "  Compact? ", "answer": "yes", "at": "2099-01-01T00:00:00+00:00"},
+            ]
+            put(os.path.join(r.out, "answers.json"), json.dumps(answers))
+            summary = r.pmap("summary").stdout
+            self.assertIn("User answered (not yet on the map): Compact? -> yes", " ".join(summary.split()))
+            self.assertNotIn("Old phrasing?", summary)
+            choices = [s.split(" - ")[0] for s in summary.splitlines() if s.startswith("Decision:")]
+            self.assertEqual(choices, [f"Decision: Open {i}?" for i in range(4)])
 
     def test_project_headline_excludes_answered_decisions(self):
         with tempfile.TemporaryDirectory() as t:
