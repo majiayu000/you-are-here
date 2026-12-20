@@ -229,15 +229,15 @@ def log_commits(repo, rng, warnings):
     ok, log = git(repo, "log", *rng, "--no-renames", "--name-only", f"--format={fmt}", timeout=60)
     if not ok:
         warnings.append(f"git log failed: {log[:200]}")
-        return []
-    commits = []
+        return [], set()
+    commits, paths = [], set()
     for block in log.split("\x02")[1:]:
         head, _, files = block.partition("\n")
         sha, date, decor, subject = (head.split("\x03") + ["", "", "", ""])[:4]
         fl = [x for x in files.splitlines() if x.strip()]
-        commits.append({"sha": sha, "date": date, "refs": decor, "subject": subject,
-                        "files": fl[:30], "files_total": len(fl)})
-    return commits
+        paths.update(fl)
+        commits.append(dict(sha=sha, date=date, refs=decor, subject=subject, files=fl[:30], files_total=len(fl)))
+    return commits, paths
 
 
 def new_commit_range(repo, baseline, state, warnings):
@@ -283,8 +283,8 @@ def collect_git(repo, baseline, state, incremental, warnings):
 
     rng = new_commit_range(repo, baseline, state, warnings) if incremental else (
         ["-n", "80"] + list(ref_shas(repo).values()) if f["head"] else None)
-    f["commits"] = log_commits(repo, rng, warnings) if rng else []
-    f["changed_files"] = sorted({p for c in f["commits"] for p in c["files"]})
+    f["commits"], paths = log_commits(repo, rng, warnings) if rng else ([], set())
+    f["changed_files"] = sorted(paths)
 
     f["worktree"], f["_worktree_fp"] = worktree(repo)
     ok, br = git(repo, "for-each-ref", "--sort=-committerdate", "--count=15",
