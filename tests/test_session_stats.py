@@ -29,6 +29,16 @@ def response(id, usage, text='text'):
 
 
 class SessionStatsTest(unittest.TestCase):
+    def test_nonobject_records_report_source_line(self):
+        for record in ([], None, 'text', 7):
+            with self.subTest(record=record), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp).resolve() / 'session.jsonl'
+                path.write_text('{"type":"user"}\n\n' + json.dumps(record) + '\n')
+                for read in (stats.claude_session, lambda source: stats.codex_turn(source, 'selected')):
+                    with self.assertRaises(ValueError) as error:
+                        read(path)
+                    self.assertEqual(str(error.exception), f'{path.resolve()}:3: expected a JSON object')
+
     def test_map_collection_binds_usage_to_the_invocation(self):
         with tempfile.TemporaryDirectory() as tmp:
             source, run = Path(tmp) / 's.jsonl', Path(tmp) / 'r.jsonl'

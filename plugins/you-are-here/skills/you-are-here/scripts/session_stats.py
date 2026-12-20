@@ -15,9 +15,12 @@ def rows(path):
         for number, line in enumerate(stream, 1):
             if line.strip():
                 try:
-                    yield number, json.loads(line)
+                    row = json.loads(line)
                 except json.JSONDecodeError as exc:
                     raise ValueError(f'{path}:{number}: invalid JSONL') from exc
+                if not isinstance(row, dict):
+                    raise ValueError(f'{path}:{number}: expected a JSON object')
+                yield number, row
 
 
 def tokens(usage, provider):
