@@ -44,7 +44,10 @@ def total(items):
 def summarize_requests(requests):
     models = {}
     for item in requests.values():
-        models.setdefault(item['model'], []).append(item['tokens'])
+        model = item['model']
+        if not isinstance(model, str) or not model.strip():
+            model = 'unknown'
+        models.setdefault(model, []).append(item['tokens'])
     return {'requests': len(requests), 'tokens': total([x['tokens'] for x in requests.values()]),
             'models': [{'name': name, 'requests': len(items), 'tokens': total(items)['total']}
                        for name, items in sorted(models.items())]}
