@@ -30,3 +30,23 @@ class SessionStatsCLI(unittest.TestCase):
             result = json.loads(out.read_text(encoding="utf-8"))["skill_run"]
             self.assertEqual(result["requests"], 1)
             self.assertEqual(result["models"], [{"name": "selected-model", "requests": 1, "tokens": 12}])
+
+    def test_missing_later_counter_keeps_latest_observed_counter(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, run, out = (Path(directory) / name for name in ("source.jsonl", "run.jsonl", "stats.json"))
+            source.write_text("", encoding="utf-8")
+            rows = [
+                {"type": "event_msg", "timestamp": "2026-10-13T00:00:00Z",
+                 "payload": {"type": "task_started", "turn_id": "selected"}},
+                {"type": "token_usage_record", "payload": {"turn_id": "selected", "response_id": "r1",
+                 "usage": {"input_tokens": 3}, "turn_token_usage": {"total_tokens": 3}}},
+                {"type": "token_usage_record", "payload": {"turn_id": "selected", "response_id": "r2",
+                 "usage": {"input_tokens": 4}}},
+            ]
+            run.write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+            subprocess.run([sys.executable, str(SCRIPT), "--source", str(source), "--run", str(run),
+                            "--turn", "selected", "--out", str(out)], check=True, capture_output=True)
+            result = json.loads(out.read_text(encoding="utf-8"))["skill_run"]
+            self.assertEqual(result["tokens"]["total"], 7)
+            self.assertEqual(result["turn_counter_total"], 3)
+            self.assertFalse(result["counter_matches"])

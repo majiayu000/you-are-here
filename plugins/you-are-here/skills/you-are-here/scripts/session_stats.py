@@ -121,7 +121,9 @@ def codex_turn(path, turn_id):
             if key and data.get('usage'):
                 raw_usage += 1
                 requests[key] = {'model': model, 'tokens': tokens(data['usage'], 'codex'), 'line': line}
-                cumulative = (data.get('turn_token_usage') or {}).get('total_tokens')
+                counter = (data.get('turn_token_usage') or {}).get('total_tokens')
+                if counter is not None:
+                    cumulative = counter
         if not active:
             continue
         if kind == 'event_msg' and event == 'token_count':
