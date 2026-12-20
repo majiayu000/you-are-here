@@ -50,3 +50,26 @@ class SessionStatsCLI(unittest.TestCase):
             self.assertEqual(result["tokens"]["total"], 7)
             self.assertEqual(result["turn_counter_total"], 3)
             self.assertFalse(result["counter_matches"])
+
+    def test_missing_model_labels_keep_usage_in_the_unknown_bucket(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, run, out = (Path(directory) / name for name in ("source.jsonl", "run.jsonl", "stats.json"))
+            messages = [
+                {"type": "assistant", "message": {
+                    "id": f"r{i}", "model": model, "usage": {"input_tokens": i},
+                }}
+                for i, model in enumerate((None, "", " ", "known-model"), 1)
+            ]
+            source.write_text("\n".join(map(json.dumps, messages)) + "\n", encoding="utf-8")
+            run.write_text(json.dumps({"type": "event_msg", "timestamp": "2026-10-13T00:00:00Z",
+                                       "payload": {"type": "task_started", "turn_id": "selected"}}) + "\n",
+                           encoding="utf-8")
+            result = subprocess.run([sys.executable, str(SCRIPT), "--source", str(source), "--run", str(run),
+                                     "--turn", "selected", "--out", str(out)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            original = json.loads(out.read_text(encoding="utf-8"))["original"]
+            self.assertEqual(original["models"], [
+                {"name": "known-model", "requests": 1, "tokens": 4},
+                {"name": "unknown", "requests": 3, "tokens": 6},
+            ])
+            self.assertEqual(original["tokens"]["total"], 10)
