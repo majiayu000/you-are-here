@@ -133,6 +133,25 @@ class SessionStatsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stats.codex_turn(path, 'missing')
 
+    def test_codex_turn_can_account_for_a_start_without_a_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'run.jsonl'
+            end = '2026-10-13T00:00:02Z'
+            put(path, [
+                {'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': 'selected'}},
+                {'type': 'token_usage_record', 'payload': {'turn_id': 'selected', 'response_id': 'r1',
+                 'usage': {'input_tokens': 10}}},
+                {'type': 'event_msg', 'timestamp': end,
+                 'payload': {'type': 'task_complete', 'turn_id': 'selected'}},
+            ])
+            result = stats.codex_turn(path, 'selected')
+            self.assertIsNone(result['start'])
+            self.assertEqual(result['end'], end)
+            self.assertTrue(result['complete'])
+            self.assertEqual(result['tokens']['total'], 10)
+            with self.assertRaisesRegex(ValueError, 'no task_started boundary'):
+                stats.codex_turn(path, 'not-selected')
+
     def test_cumulative_only_is_unavailable_not_zero_cost(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'run.jsonl'

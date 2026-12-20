@@ -106,6 +106,7 @@ def codex_turn(path, turn_id):
     active, model, started, ended = False, 'unknown', None, None
     last_stamp, token_count_rows, completed, raw_usage = None, 0, False, 0
     cumulative = None
+    saw_start = False
     for line, row in rows(path):
         kind, data, stamp = row.get('type'), row.get('payload') or {}, row.get('timestamp')
         event = data.get('type')
@@ -116,7 +117,8 @@ def codex_turn(path, turn_id):
         if kind == 'event_msg' and event == 'task_started':
             active = data.get('turn_id') == turn_id
             if active:
-                started = stamp
+                started = stamp or None
+                saw_start = True
         if active and stamp:
             last_stamp = stamp
         if kind == 'token_usage_record' and data.get('turn_id') == turn_id:
@@ -134,7 +136,7 @@ def codex_turn(path, turn_id):
         if kind == 'event_msg' and event == 'task_complete' and data.get('turn_id') == turn_id:
             ended, completed = stamp, True
             active = False
-    if not started:
+    if not saw_start:
         raise ValueError(f'turn {turn_id} has no task_started boundary in {path}')
     result = summarize_requests(requests)
     return {'provider': 'Codex', 'source': str(Path(path).resolve()), 'turn_id': turn_id,
