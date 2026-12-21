@@ -11,7 +11,7 @@ TOKEN_KEYS = ('input', 'cache_read', 'cache_write', 'output', 'reasoning')
 
 
 def rows(path):
-    with Path(path).open(encoding='utf-8') as stream:
+    with Path(path).open(encoding='utf-8-sig') as stream:
         for number, line in enumerate(stream, 1):
             if line.strip():
                 try:
