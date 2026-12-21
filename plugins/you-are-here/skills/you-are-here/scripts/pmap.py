@@ -30,6 +30,7 @@ import time
 import urllib.parse
 
 from pmap_github_delta import GITHUB_LIMITS, github_delta
+from pmap_summary_times import pending_answers
 
 SCHEMA_VERSION = 1
 PART_STATUS = ("done", "in_progress", "not_started", "stuck")
@@ -2155,8 +2156,7 @@ def summary_records(repo, d):
         lines.append(f"Background refresh failed {fail.get('failures') or 1}x in a row "
                      f"(last {fail.get('finished_at')}): {fail['error']}. {then}")
     answers = load_answers(d)
-    pending = [f"User answered (not yet on the map): {x.get('question')} -> {x.get('answer')}"
-               for x in answers if (x.get("at") or "") >= st["last_render"]]
+    pending = pending_answers(answers, st["last_render"])
     as_of = fmt_time(st.get("last_render")) or "an unknown time"
     if st.get("severe"):
         lines.append(f"The map was last updated {as_of} and is too far behind to quote: do not treat its headline, "
