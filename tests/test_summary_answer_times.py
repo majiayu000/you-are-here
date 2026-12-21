@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_regressions import pmap
+from test_regressions import Repo, pmap
 from test_pmap import put
 
 
@@ -32,3 +32,23 @@ class SummaryAnswerTimes(unittest.TestCase):
                 "User answered (not yet on the map): newer -> yes",
                 "User answered (not yet on the map): same instant -> yes",
             ])
+
+    def test_summary_skips_non_array_answer_storage(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Repo(d)
+            repo.commit("demo.txt", "synthetic\n", "initial")
+            repo.cycle()
+            answers = os.path.join(repo.out, "answers.json")
+            put(answers, json.dumps([
+                None,
+                {"question": "demo?", "answer": "yes", "at": "2099-01-01T00:00:00Z"},
+            ]))
+            valid = repo.pmap("summary")
+            self.assertIn("demo? -> yes", valid.stdout)
+            for malformed in (42, {"answer": "not a record array"}):
+                with self.subTest(malformed=malformed):
+                    put(answers, json.dumps(malformed))
+                    result = repo.pmap("summary", check=False)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("Current milestone:", result.stdout)
+                    self.assertNotIn("not yet on the map", result.stdout)

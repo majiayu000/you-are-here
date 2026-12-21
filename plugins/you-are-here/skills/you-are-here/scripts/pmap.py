@@ -30,6 +30,7 @@ import time
 import urllib.parse
 
 from pmap_github_delta import GITHUB_LIMITS, github_delta
+from pmap_answers import answer_entries, answer_for
 from pmap_summary_times import pending_answers
 
 SCHEMA_VERSION = 1
@@ -2312,17 +2313,7 @@ def cmd_index(a):
 
 
 def load_answers(d):
-    data = load_json(os.path.join(d, "answers.json"), []) or []
-    return [x for x in data if isinstance(x, dict) and x.get("answer")]
-
-
-def answer_for(q, answers):
-    """The latest answer to a decision, matched by id or by question text."""
-    hit = None
-    for x in answers:
-        if (q.get("id") and x.get("id") == q.get("id")) or (x.get("question") or "").strip() == (q.get("question") or "").strip():
-            hit = x
-    return hit
+    return answer_entries(load_json(os.path.join(d, "answers.json"), []))
 
 
 def cmd_answer(a):
