@@ -75,7 +75,8 @@ def timestamp_instant(raw):
 
 def claude_session(path):
     path = Path(path).resolve()
-    children = sorted(path.with_suffix('').joinpath('subagents').glob('*.jsonl'))
+    children = sorted(log for log in path.with_suffix('').joinpath('subagents').glob('*.jsonl')
+                      if log.is_file())
     requests, missing_usage, raw_usage = {}, set(), 0
     first = last = None
     for log in [path, *children]:

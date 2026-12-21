@@ -89,3 +89,22 @@ class SessionStatsCLI(unittest.TestCase):
             original = json.loads(out.read_text(encoding="utf-8"))["original"]
             self.assertEqual(original["models"], [{"name": "known-model", "requests": 1, "tokens": 3}])
             self.assertEqual(original["duplicate_usage_rows"], 1)
+
+    def test_subagent_accounting_ignores_directories_with_log_suffix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, run, out = (Path(directory) / name for name in ("source.jsonl", "run.jsonl", "stats.json"))
+            source.write_text("", encoding="utf-8")
+            run.write_text(json.dumps({"type": "event_msg", "payload": {
+                "type": "task_started", "turn_id": "selected"}}) + "\n", encoding="utf-8")
+            children = source.with_suffix("") / "subagents"
+            children.mkdir(parents=True)
+            (children / "directory.jsonl").mkdir()
+            (children / "worker.jsonl").write_text(json.dumps({"type": "assistant", "message": {
+                "id": "r1", "model": "worker-model", "usage": {"input_tokens": 8},
+            }}) + "\n", encoding="utf-8")
+            result = subprocess.run([sys.executable, str(SCRIPT), "--source", str(source), "--run", str(run),
+                                     "--turn", "selected", "--out", str(out)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            original = json.loads(out.read_text(encoding="utf-8"))["original"]
+            self.assertEqual(original["subagents"], 1)
+            self.assertEqual(original["models"], [{"name": "worker-model", "requests": 1, "tokens": 8}])
