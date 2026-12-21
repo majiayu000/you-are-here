@@ -94,7 +94,10 @@ def claude_session(path):
             key, usage = message.get('id'), message.get('usage')
             if key and usage:
                 raw_usage += 1
-                requests[key] = {'model': message.get('model', 'unknown'), 'tokens': tokens(usage, 'claude')}
+                model = message.get('model')
+                if not isinstance(model, str) or not model.strip():
+                    model = requests.get(key, {}).get('model', 'unknown')
+                requests[key] = {'model': model, 'tokens': tokens(usage, 'claude')}
             elif key:
                 missing_usage.add(key)
     return {'provider': 'Claude Code', 'session_id': path.stem, 'source': str(path),

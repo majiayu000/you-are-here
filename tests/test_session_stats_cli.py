@@ -73,3 +73,19 @@ class SessionStatsCLI(unittest.TestCase):
                 {"name": "unknown", "requests": 3, "tokens": 6},
             ])
             self.assertEqual(original["tokens"]["total"], 10)
+
+    def test_late_usage_update_keeps_known_claude_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, run, out = (Path(directory) / name for name in ("source.jsonl", "run.jsonl", "stats.json"))
+            messages = [
+                {"type": "assistant", "message": {"id": "r1", "model": "known-model", "usage": {"input_tokens": 1}}},
+                {"type": "assistant", "message": {"id": "r1", "model": None, "usage": {"input_tokens": 3}}},
+            ]
+            source.write_text("\n".join(map(json.dumps, messages)) + "\n", encoding="utf-8")
+            run.write_text(json.dumps({"type": "event_msg", "payload": {
+                "type": "task_started", "turn_id": "selected"}}) + "\n", encoding="utf-8")
+            subprocess.run([sys.executable, str(SCRIPT), "--source", str(source), "--run", str(run),
+                            "--turn", "selected", "--out", str(out)], check=True, capture_output=True)
+            original = json.loads(out.read_text(encoding="utf-8"))["original"]
+            self.assertEqual(original["models"], [{"name": "known-model", "requests": 1, "tokens": 3}])
+            self.assertEqual(original["duplicate_usage_rows"], 1)
