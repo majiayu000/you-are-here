@@ -134,7 +134,10 @@ def codex_turn(path, turn_id):
             key = data.get('response_id')
             if key and data.get('usage'):
                 raw_usage += 1
-                requests[key] = {'model': model, 'tokens': tokens(data['usage'], 'codex'), 'line': line}
+                # A late usage update belongs to the original response, not the newer model context.
+                prior_model = requests.get(key, {}).get('model', 'unknown')
+                response_model = prior_model if prior_model != 'unknown' else model
+                requests[key] = {'model': response_model, 'tokens': tokens(data['usage'], 'codex'), 'line': line}
                 counter = (data.get('turn_token_usage') or {}).get('total_tokens')
                 if counter is not None:
                     cumulative = counter
