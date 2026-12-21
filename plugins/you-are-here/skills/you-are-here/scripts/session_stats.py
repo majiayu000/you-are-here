@@ -120,7 +120,9 @@ def codex_turn(path, turn_id):
         if kind == 'turn_context':
             active = data.get('turn_id') == turn_id
             if active:
-                model = data.get('model', model)
+                label = data.get('model')
+                if isinstance(label, str) and label.strip():
+                    model = label
         if kind == 'event_msg' and event == 'task_started':
             active = data.get('turn_id') == turn_id
             if active:

@@ -108,3 +108,24 @@ class SessionStatsCLI(unittest.TestCase):
             original = json.loads(out.read_text(encoding="utf-8"))["original"]
             self.assertEqual(original["subagents"], 1)
             self.assertEqual(original["models"], [{"name": "worker-model", "requests": 1, "tokens": 8}])
+
+    def test_blank_codex_context_keeps_the_last_known_model(self):
+        selected = "selected"
+        with tempfile.TemporaryDirectory() as directory:
+            source, run, out = (Path(directory) / name for name in ("source.jsonl", "run.jsonl", "stats.json"))
+            source.write_text("", encoding="utf-8")
+            rows = [{"type": "event_msg", "payload": {"type": "task_started", "turn_id": selected}}]
+            for i, model in enumerate(("known", None, " ", 42, "updated"), 1):
+                rows.extend((
+                    {"type": "turn_context", "payload": {"turn_id": selected, "model": model}},
+                    {"type": "token_usage_record", "payload": {"turn_id": selected,
+                     "response_id": f"r{i}", "usage": {"input_tokens": i}}},
+                ))
+            run.write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+            subprocess.run([sys.executable, str(SCRIPT), "--source", str(source), "--run", str(run),
+                            "--turn", selected, "--out", str(out)], check=True, capture_output=True)
+            models = json.loads(out.read_text(encoding="utf-8"))["skill_run"]["models"]
+            self.assertEqual(models, [
+                {"name": "known", "requests": 4, "tokens": 10},
+                {"name": "updated", "requests": 1, "tokens": 5},
+            ])
