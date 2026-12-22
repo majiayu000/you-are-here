@@ -122,6 +122,21 @@ class PmapTest(unittest.TestCase):
         plan = next(p for p in facts["plans"] if p["path"] == "tasks.md")
         self.assertEqual((plan["done"], plan["total"], plan["open"]), (1, 2, ["Real remaining"]))
 
+    def test_checklist_backtick_info_must_be_valid(self):
+        put(os.path.join(self.repo, "tasks.md"), (
+            "- [x] Completed\n"
+            "```invalid `annotation`\n"
+            "- [ ] Actual task\n"
+            "~~~label `annotation`\n"
+            "- [ ] Example, not a task\n"
+            "~~~\n"
+        ))
+        self.pmap("collect", "--no-gh")
+        facts = json.loads(read(os.path.join(self.out, "facts.json")))
+        plan = next(p for p in facts["plans"] if p["path"] == "tasks.md")
+        self.assertEqual((plan["done"], plan["total"], plan["open"]),
+                         (1, 2, ["Actual task"]), "invalid backtick fence hid a task")
+
     def test_recent_commits_keep_distinct_shas_with_the_same_subject(self):
         for _ in range(7):
             sh("git", "-C", self.repo, "commit", "--allow-empty", "-qm", "Refresh examples")
