@@ -13,11 +13,12 @@ class SummaryAnswerTimes(unittest.TestCase):
     def test_summary_compares_answer_and_render_instants(self):
         with tempfile.TemporaryDirectory() as d:
             put(os.path.join(d, "map.json"), json.dumps({"headline": "Example"}))
-            state = {"status": "fresh", "last_render": "2026-12-20T15:00:00+00:00"}
+            state = {"status": "fresh", "last_render": "2026-12-20T15:00:00.0000002+00:00"}
             cases = [
                 ("newer", "2026-12-20T11:01:00-04:00"),
-                ("same instant", "2026-12-20T15:00:00Z"),
+                ("same instant", "2026-12-20T15:00:00.00000020Z"),
                 ("older", "2026-12-20T20:59:00+06:00"),
+                ("older fraction", "2026-12-20T11:00:00.0000001-04:00"),
                 ("bad", "not a timestamp"),
                 ("unknown offset", "2026-12-20T16:00:00"),
             ]
