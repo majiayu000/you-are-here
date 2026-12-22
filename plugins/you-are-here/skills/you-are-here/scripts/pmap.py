@@ -31,6 +31,7 @@ import urllib.parse
 
 from pmap_github_delta import GITHUB_LIMITS, github_delta
 from pmap_answers import answer_entries, answer_for
+from pmap_checklist import checklist
 from pmap_summary_times import pending_answers
 
 SCHEMA_VERSION = 1
@@ -310,10 +311,6 @@ def collect_git(repo, baseline, state, incremental, warnings):
 
 SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", "target", ".venv", "venv", "__pycache__",
              ".project-map", ".next", "coverage"}
-CHECKBOX = re.compile(r"^\s*[-*+]\s+\[([ xX])\]\s+(.*\S)")
-TASK_HEADING = re.compile(r"^#{2,4}\s+((?:[A-Z][\w-]*-)?T\d+\b.*|Task\s+\d+.*|\d+[.)]\s+.*)$")
-
-
 def plan_kind(rel):
     low = rel.lower()
     name = os.path.basename(low)
@@ -328,41 +325,6 @@ def plan_kind(rel):
     if name in ("todo.md", "roadmap.md", "tasks.md", "milestones.md", "checklist.md"):
         return "checklist"
     return None
-
-
-def checklist(path):
-    """(done, total, open items). Without checkboxes, task headings count and done is None (tracked elsewhere)."""
-    done, total, open_items, headings = 0, 0, [], []
-    fence = None
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line.rstrip("\r\n"))
-                if marker:
-                    mark, suffix = marker.groups()
-                    if fence is None:
-                        fence = mark
-                    elif mark[0] == fence[0] and len(mark) >= len(fence) and not suffix.strip():
-                        fence = None
-                    continue
-                if fence is not None:
-                    continue
-                mm = CHECKBOX.match(line)
-                if not mm:
-                    hh = TASK_HEADING.match(line.rstrip())
-                    if hh:
-                        headings.append(hh.group(1)[:100])
-                    continue
-                total += 1
-                if mm.group(1) in "xX":
-                    done += 1
-                elif len(open_items) < 8:
-                    open_items.append(mm.group(2)[:100])
-    except OSError:
-        return None
-    if not total and headings:
-        return None, len(headings), headings[:8]
-    return done, total, open_items
 
 
 def taskmaster(path):
