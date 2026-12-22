@@ -129,3 +129,25 @@ class SessionStatsCLI(unittest.TestCase):
                 {"name": "known", "requests": 4, "tokens": 10},
                 {"name": "updated", "requests": 1, "tokens": 5},
             ])
+
+    def test_duplicate_codex_usage_keeps_original_request_model(self):
+        selected = "selected"
+        with tempfile.TemporaryDirectory() as directory:
+            source, run, out = (Path(directory) / name for name in ("source.jsonl", "run.jsonl", "stats.json"))
+            source.write_text("", encoding="utf-8")
+            rows = [{"type": "event_msg", "payload": {"type": "task_started", "turn_id": selected}}]
+            for model, response, count in (("first", "r1", 1), ("second", "r2", 2), ("second", "r1", 4)):
+                rows.extend((
+                    {"type": "turn_context", "payload": {"turn_id": selected, "model": model}},
+                    {"type": "token_usage_record", "payload": {"turn_id": selected,
+                     "response_id": response, "usage": {"input_tokens": count}}},
+                ))
+            run.write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+            subprocess.run([sys.executable, str(SCRIPT), "--source", str(source), "--run", str(run),
+                            "--turn", selected, "--out", str(out)], check=True, capture_output=True)
+            result = json.loads(out.read_text(encoding="utf-8"))["skill_run"]
+            self.assertEqual(result["models"], [
+                {"name": "first", "requests": 1, "tokens": 4},
+                {"name": "second", "requests": 1, "tokens": 2},
+            ])
+            self.assertEqual(result["duplicate_usage_rows"], 1)
