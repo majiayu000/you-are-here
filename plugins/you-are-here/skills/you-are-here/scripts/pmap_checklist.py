@@ -11,7 +11,7 @@ def checklist(path):
     done, total, heading_count, open_items, headings = 0, 0, 0, [], []
     fence = None
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             for line in f:
                 marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line.rstrip("\r\n"))
                 if marker:
