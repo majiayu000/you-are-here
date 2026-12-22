@@ -31,7 +31,7 @@ import urllib.parse
 
 from pmap_github_delta import GITHUB_LIMITS, github_delta
 from pmap_answers import answer_entries, answer_for
-from pmap_checklist import checklist
+from pmap_checklist import checklist, taskmaster_progress
 from pmap_summary_times import pending_answers
 
 SCHEMA_VERSION = 1
@@ -328,17 +328,7 @@ def plan_kind(rel):
 
 
 def taskmaster(path):
-    data = load_json(path)
-    if isinstance(data, dict) and "tasks" not in data:  # tagged format: {"master": {"tasks": [...]}}
-        data = next((v for v in data.values() if isinstance(v, dict) and isinstance(v.get("tasks"), list)), {})
-    tasks = (data or {}).get("tasks") if isinstance(data, dict) else None
-    if not isinstance(tasks, list):
-        return None
-    tasks = [t for t in tasks if isinstance(t, dict)]
-    done = sum(1 for t in tasks if str(t.get("status")).lower() in ("done", "completed"))
-    open_items = [f"#{t.get('id')} {str(t.get('title'))[:90]} ({t.get('status')})" for t in tasks
-                  if str(t.get("status")).lower() not in ("done", "completed", "cancelled")][:8]
-    return done, len(tasks), open_items
+    return taskmaster_progress(load_json(path))
 
 
 def collect_plans(repo):

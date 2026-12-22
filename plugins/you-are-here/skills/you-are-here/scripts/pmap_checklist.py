@@ -1,4 +1,4 @@
-"""Read Markdown plan progress, ignoring fenced examples."""
+"""Read Markdown and Taskmaster plan progress."""
 import re
 
 
@@ -42,4 +42,26 @@ def checklist(path):
         return None
     if not total and heading_count:
         return None, heading_count, headings
+    return done, total, open_items
+
+
+
+def taskmaster_progress(data):
+    """Count every Taskmaster task, retaining only the displayed open items."""
+    if isinstance(data, dict) and "tasks" not in data:  # tagged format: {"master": {"tasks": [...]}}
+        data = next((v for v in data.values() if isinstance(v, dict) and isinstance(v.get("tasks"), list)), {})
+    tasks = (data or {}).get("tasks") if isinstance(data, dict) else None
+    if not isinstance(tasks, list):
+        return None
+    done, total, open_items = 0, 0, []
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+        total += 1
+        status = task.get("status")
+        normalized = str(status).lower()
+        if normalized in ("done", "completed"):
+            done += 1
+        elif normalized != "cancelled" and len(open_items) < 8:
+            open_items.append(f"#{task.get('id')} {str(task.get('title'))[:90]} ({status})")
     return done, total, open_items
