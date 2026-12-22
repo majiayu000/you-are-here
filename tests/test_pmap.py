@@ -104,6 +104,24 @@ class PmapTest(unittest.TestCase):
         self.assertIn('class="part done pt-done changed linkable"', page)
         self.assertIn("0/4 → 4/4", page)
 
+    def test_checklist_with_utf8_bom_keeps_first_item(self):
+        put(os.path.join(self.repo, "tasks.md"), "\ufeff- [x] Build\n- [ ] Test\ufeff suite\n")
+        self.pmap("collect", "--no-gh")
+        plans = json.loads(read(os.path.join(self.out, "facts.json")))["plans"]
+        self.assertEqual([(p["done"], p["total"], p["open"]) for p in plans],
+                         [(1, 2, ["Test\ufeff suite"])])
+
+    def test_taskmaster_with_utf8_bom_keeps_plan(self):
+        tasks = os.path.join(self.repo, ".taskmaster", "tasks")
+        os.makedirs(tasks)
+        data = {"master": {"tasks": [{"id": 1, "status": "done"},
+                                     {"id": 2, "title": "Test\ufeff suite", "status": "pending"}]}}
+        put(os.path.join(tasks, "tasks.json"), "\ufeff" + json.dumps(data, ensure_ascii=False))
+        self.pmap("collect", "--no-gh")
+        plans = json.loads(read(os.path.join(self.out, "facts.json")))["plans"]
+        self.assertEqual([(p["done"], p["total"], p["open"]) for p in plans],
+                         [(1, 2, ["#2 Test\ufeff suite (pending)"])])
+
     def test_checklists_ignore_fenced_examples(self):
         put(os.path.join(self.repo, "tasks.md"), (
             "- [x] Real done\n"

@@ -71,9 +71,9 @@ def git(repo, *args, timeout=30, strip=True):
     return run(["git", "-C", repo, "-c", "core.quotepath=off", *args], timeout=timeout, env=GIT_ENV, strip=strip)
 
 
-def load_json(path, default=None):
+def load_json(path, default=None, *, encoding="utf-8"):
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding=encoding) as f:
             return json.load(f)
     except (OSError, ValueError):
         return default
@@ -246,8 +246,8 @@ def log_commits(repo, rng, warnings):
 def new_commit_range(repo, baseline, state, warnings):
     """Revisions for `git log`: everything reachable from the current refs but not from the last map's refs."""
     refs = list(ref_shas(repo).values())
-    if not refs:
-        return None
+    if not refs or baseline.get("refs") == {}:  # an explicitly empty baseline covered no commits
+        return refs or None
     old = [s for s in (baseline.get("refs") or {}).values() if git(repo, "cat-file", "-e", s + "^{commit}")[0]]
     if old:
         return refs + ["--not"] + old
@@ -328,7 +328,7 @@ def plan_kind(rel):
 
 
 def taskmaster(path):
-    return taskmaster_progress(load_json(path))
+    return taskmaster_progress(load_json(path, encoding="utf-8-sig"))
 
 
 def collect_plans(repo):
