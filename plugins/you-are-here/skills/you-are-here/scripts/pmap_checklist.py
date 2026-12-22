@@ -8,7 +8,7 @@ TASK_HEADING = re.compile(r"^#{2,4}\s+((?:[A-Z][\w-]*-)?T\d+\b.*|Task\s+\d+.*|\d
 
 def checklist(path):
     """(done, total, open items). Without checkboxes, task headings count and done is None (tracked elsewhere)."""
-    done, total, open_items, headings = 0, 0, [], []
+    done, total, heading_count, open_items, headings = 0, 0, 0, [], []
     fence = None
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -29,7 +29,9 @@ def checklist(path):
                 if not mm:
                     hh = TASK_HEADING.match(line.rstrip())
                     if hh:
-                        headings.append(hh.group(1)[:100])
+                        heading_count += 1
+                        if len(headings) < 8:
+                            headings.append(hh.group(1)[:100])
                     continue
                 total += 1
                 if mm.group(1) in "xX":
@@ -38,6 +40,6 @@ def checklist(path):
                     open_items.append(mm.group(2)[:100])
     except OSError:
         return None
-    if not total and headings:
-        return None, len(headings), headings[:8]
+    if not total and heading_count:
+        return None, heading_count, headings
     return done, total, open_items
