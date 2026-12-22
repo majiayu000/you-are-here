@@ -35,8 +35,7 @@ def tokens(usage, provider):
             'output': output, 'reasoning': reasoning}
 
 
-def total(items):
-    result = {k: sum(x.get(k, 0) for x in items) for k in TOKEN_KEYS}
+def finish_total(result):
     # Reasoning is already part of output; do not add it twice.
     result['total'] = sum(result[k] for k in ('input', 'cache_read', 'cache_write', 'output'))
     inputs = result['input'] + result['cache_read'] + result['cache_write']
@@ -44,7 +43,13 @@ def total(items):
     return result
 
 
-def summarize_requests(requests):
+def total(items):
+    return finish_total({k: sum(x.get(k, 0) for x in items) for k in TOKEN_KEYS})
+
+
+def summarize_noninteger_requests(requests):
+    # Retain Python's existing sum behavior for noninteger input (including
+    # compensated float sums on newer Python versions).
     models = {}
     for item in requests.values():
         model = item['model']
@@ -54,6 +59,28 @@ def summarize_requests(requests):
     return {'requests': len(requests), 'tokens': total([x['tokens'] for x in requests.values()]),
             'models': [{'name': name, 'requests': len(items), 'tokens': total(items)['total']}
                        for name, items in sorted(models.items())]}
+
+
+def summarize_requests(requests):
+    models, overall = {}, dict.fromkeys(TOKEN_KEYS, 0)
+    for item in requests.values():
+        model = item['model']
+        if not isinstance(model, str) or not model.strip():
+            model = 'unknown'
+        group = models.get(model)
+        if group is None:
+            group = models[model] = {'requests': 0, 'tokens': dict.fromkeys(TOKEN_KEYS, 0)}
+        group['requests'] += 1
+        for key in TOKEN_KEYS:
+            count = item['tokens'].get(key, 0)
+            if not isinstance(count, int):
+                return summarize_noninteger_requests(requests)
+            overall[key] += count
+            group['tokens'][key] += count
+    return {'requests': len(requests), 'tokens': finish_total(overall),
+            'models': [{'name': name, 'requests': group['requests'],
+                        'tokens': finish_total(group['tokens'])['total']}
+                       for name, group in sorted(models.items())]}
 
 
 def timestamp_instant(raw, *, require_offset=False):
