@@ -56,7 +56,7 @@ def summarize_requests(requests):
                        for name, items in sorted(models.items())]}
 
 
-def timestamp_instant(raw):
+def timestamp_instant(raw, *, require_offset=False):
     if not isinstance(raw, str):
         return None
     # fromisoformat on Python 3.8 only accepts three or six fractional digits.
@@ -69,6 +69,8 @@ def timestamp_instant(raw):
     try:
         stamp = datetime.fromisoformat(raw[:-1] + '+00:00' if raw.endswith('Z') else raw)
     except ValueError:
+        return None
+    if require_offset and stamp.tzinfo is None:
         return None
     return (stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=timezone.utc), digits)
 
