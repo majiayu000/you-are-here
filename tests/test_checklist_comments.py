@@ -49,3 +49,35 @@ class ChecklistComments(unittest.TestCase):
             plan = plans[0]
             self.assertEqual((plan["done"], plan["total"], plan["open"]),
                              (None, 1, ["Task 2 Visible heading"]))
+
+    def test_collect_counts_ordered_task_lists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(tmp)
+            repo.commit("TODO.md", (
+                "1. [x] Finished first step\n"
+                "2. [ ] Next step\n"
+                "   1) [X] Finished nested step\n"
+                "   2) [ ] Next nested step\n"
+                "3. Ordinary numbered list item\n"
+                "<!--\n"
+                "4. [ ] Hidden task\n"
+                "-->\n"
+                "```markdown\n"
+                "5. [ ] Fenced task example\n"
+                "```\n"
+            ), "synthetic ordered plan")
+            repo.commit("PLAN.md", (
+                "- [x] Finished unordered task\n"
+                "1. [ ] Remaining ordered task\n"
+                "+ [ ] Remaining unordered task\n"
+                "1234567890. [ ] Not a Markdown list marker\n"
+            ), "synthetic mixed plan")
+            repo.pmap("collect", "--no-gh")
+            plans = {plan["path"]: plan for plan in repo.facts()["plans"]}
+            self.assertIn("TODO.md", plans)
+            ordered = plans["TODO.md"]
+            self.assertEqual((ordered["done"], ordered["total"], ordered["open"]),
+                             (2, 4, ["Next step", "Next nested step"]))
+            mixed = plans["PLAN.md"]
+            self.assertEqual((mixed["done"], mixed["total"], mixed["open"]),
+                             (1, 3, ["Remaining ordered task", "Remaining unordered task"]))
