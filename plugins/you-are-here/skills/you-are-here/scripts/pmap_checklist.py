@@ -10,9 +10,20 @@ def checklist(path):
     """(done, total, open items). Without checkboxes, task headings count and done is None (tracked elsewhere)."""
     done, total, heading_count, open_items, headings = 0, 0, 0, [], []
     fence = None
+    comment = False
     try:
         with open(path, encoding="utf-8-sig", errors="replace") as f:
             for line in f:
+                if fence is None:
+                    # A Markdown HTML comment block can hide tasks and fence markers.
+                    # Its closing line belongs to the block, just like its opening line.
+                    if comment:
+                        if "-->" in line:
+                            comment = False
+                        continue
+                    if re.match(r"^ {0,3}<!--", line):
+                        comment = "-->" not in line
+                        continue
                 marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line.rstrip("\r\n"))
                 if marker:
                     mark, suffix = marker.groups()
