@@ -37,6 +37,11 @@ RESPONSES = {
 
 
 class GitHubDelta(unittest.TestCase):
+    def test_legacy_run_id_without_state_remains_unknown(self):
+        old = {"default_branch_runs": [{"id": 3}]}
+        self.assertEqual(pmap.github_delta(old, {"default_branch_runs": SNAPSHOT["default_branch_runs"]}),
+                         "no changes")
+
     def test_unavailable_collection_is_not_empty(self):
         for key in SNAPSHOT:
             for unavailable in ({}, {key: None}):
@@ -176,6 +181,35 @@ class GitHubBaseline(unittest.TestCase):
         self.assertEqual(self.baseline()["prs"], [])
         delta = self.collect()["delta"]["github"]
         self.assertEqual(delta, {"prs_opened": ["#1 PR"], "issues_opened": ["#2 Issue"]})
+
+    def test_ci_run_progress_is_reported_across_render_and_collection_failure(self):
+        queued = copy.deepcopy(RESPONSES)
+        queued["run"][0].update(status="queued", conclusion="")
+        self.collect(queued)
+        self.render()
+
+        running = copy.deepcopy(queued)
+        running["run"][0]["status"] = "in_progress"
+        delta = self.collect(running)["delta"]["github"]
+        self.assertEqual(delta, {"changed_ci_runs": ["CI abc1234: queued -> in_progress"]})
+        self.render()
+        self.assertEqual(self.collect(running)["delta"]["github"], "no changes")
+
+        self.collect(dict(running, run=None))
+        self.render()
+        completed = copy.deepcopy(running)
+        completed["run"][0].update(status="completed", conclusion="failure")
+        completed["run"].append(dict(RESPONSES["run"][0], databaseId=4))
+        delta = self.collect(completed)["delta"]["github"]
+        self.assertEqual(delta, {"new_ci_runs": ["CI abc1234: success"],
+                                 "changed_ci_runs": ["CI abc1234: in_progress -> failure"]})
+        self.render()
+        self.assertEqual(self.collect(completed)["delta"]["github"], "no changes")
+
+        rerun = copy.deepcopy(completed)
+        rerun["run"][0]["conclusion"] = "success"
+        self.assertEqual(self.collect(rerun)["delta"]["github"],
+                         {"changed_ci_runs": ["CI abc1234: failure -> success"]})
 
     def test_failed_ci_query_preserves_run_baseline_without_replaying_runs(self):
         before = self.seed()

@@ -36,7 +36,18 @@ def github_delta(old, new):
         out[added] = [f"#{n} {ni[n]['title']}" for n in sorted(ni.keys() - oi)]
         out["issues_no_longer_listed"] = [f"#{n}" for n in sorted(oi - ni.keys())]
     if "default_branch_runs" in comparable:
-        seen = {r["id"] for r in old["default_branch_runs"]}
+        seen = {r["id"]: r for r in old["default_branch_runs"]}
         out["new_ci_runs"] = [f"{r['workflow']} {r['sha']}: {r['conclusion'] or r['status']}"
                               for r in new["default_branch_runs"] if r["id"] not in seen]
+        changed = []
+        for run in new["default_branch_runs"]:
+            previous = seen.get(run["id"])
+            if previous is None:
+                continue
+            before = previous.get("conclusion") or previous.get("status")
+            after = run.get("conclusion") or run.get("status")
+            # Older baselines may retain only the ID; unknown is not a transition.
+            if before and after and before != after:
+                changed.append(f"{run['workflow']} {run['sha']}: {before} -> {after}")
+        out["changed_ci_runs"] = changed
     return {k: v for k, v in out.items() if v} or "no changes"
