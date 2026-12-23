@@ -2,7 +2,7 @@
 import re
 
 
-CHECKBOX = re.compile(r"^\s*[-*+]\s+\[([ xX])\]\s+(.*\S)")
+CHECKBOX = re.compile(r"^\s*(?:[-*+]|[0-9]{1,9}[.)])\s+\[([ xX])\]\s+(.*\S)")
 TASK_HEADING = re.compile(r"^#{2,4}\s+((?:[A-Z][\w-]*-)?T\d+\b.*|Task\s+\d+.*|\d+[.)]\s+.*)$")
 
 
