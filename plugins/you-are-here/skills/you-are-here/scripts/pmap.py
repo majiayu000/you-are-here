@@ -30,7 +30,7 @@ import time
 import urllib.parse
 
 from pmap_github_delta import GITHUB_LIMITS, github_delta
-from pmap_answers import answer_entries, answer_for
+from pmap_answers import answer_entries, answer_for, decision_for_answer, decision_keys
 from pmap_checklist import checklist, taskmaster_progress
 from pmap_summary_times import pending_answers
 from pmap_git_log import parse_commits
@@ -1634,9 +1634,8 @@ def render_html(m, facts, marks, change_lines, style, prev_time, frames=None, an
     answers = load_answers(out_dir_of(facts)) if facts else []
     if m.get("decisions"):
         qs = []
-        for i, q in enumerate(m["decisions"]):
+        for q, did in zip(m["decisions"], decision_keys(m["decisions"])):
             ans = answer_for(q, answers)
-            did = q.get("id") or f"d{i}"
             iso = parse_deadline(q.get("deadline"), m.get("generated_at"))
             prop = f' <span class="tag">{L["proposed"]}</span>' if q.get("proposed") else ""
             if q.get("reversible") is not True:
@@ -2267,10 +2266,7 @@ def cmd_answer(a):
     repo = repo_root(a.repo)
     d = out_dir(repo, a.out)
     m = load_json(os.path.join(d, "map.json"), {}) or {}
-    q = None
-    for i, x in enumerate(m.get("decisions") or []):
-        if (a.id and (x.get("id") == a.id or f"d{i}" == a.id)) or (a.question and x.get("question", "").strip() == a.question.strip()):
-            q = x
+    q = decision_for_answer(m.get("decisions") or [], a.id, a.question)
     if not q and not a.question:
         sys.exit("pmap: no decision with that id in map.json; pass --question with the question text")
     entry = {"id": (q or {}).get("id") or a.id, "question": (q or {}).get("question") or a.question,
