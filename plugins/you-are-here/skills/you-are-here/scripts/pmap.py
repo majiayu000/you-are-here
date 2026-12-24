@@ -34,6 +34,7 @@ from pmap_answers import answer_entries, answer_for, decision_for_answer, decisi
 from pmap_checklist import checklist, taskmaster_progress
 from pmap_summary_times import pending_answers
 from pmap_git_log import parse_commits
+from pmap_links import R, URL_RE, short_url
 
 SCHEMA_VERSION = 1
 PART_STATUS = ("done", "in_progress", "not_started", "stuck")
@@ -1027,35 +1028,6 @@ def labels(m):
     return TEXT.get((m.get("style") or {}).get("lang") or m.get("lang") or "zh", TEXT["zh"])
 
 
-class R:
-    """Escaping + reference linking for user-visible text."""
-
-    def __init__(self, web, shas):
-        self.web, self.shas = web, shas
-
-    def __call__(self, s):
-        raw = "" if s is None else str(s)
-        links = []
-
-        def keep(m):  # long URLs become short labels; the full URL stays in the link
-            links.append(m.group(0))
-            return f"\x00{len(links) - 1}\x00"
-        raw = URL_RE.sub(keep, raw)
-        t = html.escape(raw)
-        t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
-        if self.web:
-            base = html.escape(self.web, quote=True)
-            t = re.sub(r"(?<![\w/&;])#(\d{1,6})\b",
-                       lambda m: f'<a href="{base}/issues/{m.group(1)}" target="_blank" rel="noopener">#{m.group(1)}</a>', t)
-            t = re.sub(r"\b([0-9a-f]{7,12})\b",
-                       lambda m: f'<a href="{base}/commit/{m.group(1)}" target="_blank" rel="noopener"><code>{m.group(1)}</code></a>'
-                       if m.group(1)[:7] in self.shas else m.group(0), t)
-        slug = "/".join(self.web.rstrip("/").split("/")[-2:]) if self.web else None
-        return re.sub(r"\x00(\d+)\x00", lambda m: (f'<a href="{html.escape(links[int(m.group(1))], quote=True)}" '
-                                                    f'target="_blank" rel="noopener" title="{html.escape(links[int(m.group(1))], quote=True)}">'
-                                                    f'{html.escape(short_url(links[int(m.group(1))], slug))}</a>'), t)
-
-
 def fmt_time(iso):
     try:
         return dt.datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone().strftime("%m-%d %H:%M")
@@ -1143,27 +1115,6 @@ def parse_deadline(text, generated_at):
         except ValueError:
             return None
     return None
-
-
-URL_RE = re.compile(r"https?://[^\s<>\"'`]+[^\s<>\"'`.,;:!?)\]）。，；]")
-
-
-def short_url(url, slug=None):
-    """A readable label for a long URL: owner/repo#12, a file path, run 123, or host/path."""
-    m = re.match(r"https?://[^/]+/([^/]+/[^/#?]+)/(pull|issues)/(\d+)", url)
-    if m:
-        return f"#{m.group(3)}" if m.group(1) == slug else f"{m.group(1).split('/')[1]}#{m.group(3)}"
-    m = re.match(r"https?://[^/]+/[^/]+/[^/]+/(?:blob|tree)/[^/]+/([^#?]+)", url)
-    if m:
-        return m.group(1)
-    m = re.match(r"https?://[^/]+/[^/]+/[^/]+/actions/runs/(\d+)", url)
-    if m:
-        return f"run {m.group(1)}"
-    m = re.match(r"https?://[^/]+/[^/]+/[^/]+/commit/([0-9a-f]{7})", url)
-    if m:
-        return m.group(1)
-    bare = re.sub(r"^https?://(www\.)?", "", url).rstrip("/")
-    return bare if len(bare) <= 48 else bare[:45] + "…"
 
 
 def classify_evidence(raw):
