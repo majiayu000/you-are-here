@@ -37,6 +37,10 @@ def tokens(usage, provider):
 
 def total(items):
     result = {k: sum(x.get(k, 0) for x in items) for k in TOKEN_KEYS}
+    return finish_total(result)
+
+
+def finish_total(result):
     # Reasoning is already part of output; do not add it twice.
     result['total'] = sum(result[k] for k in ('input', 'cache_read', 'cache_write', 'output'))
     inputs = result['input'] + result['cache_read'] + result['cache_write']
@@ -44,7 +48,7 @@ def total(items):
     return result
 
 
-def summarize_requests(requests):
+def _summarize_noninteger_requests(requests):
     models = {}
     for item in requests.values():
         model = item['model']
@@ -53,6 +57,29 @@ def summarize_requests(requests):
         models.setdefault(model, []).append(item['tokens'])
     return {'requests': len(requests), 'tokens': total([x['tokens'] for x in requests.values()]),
             'models': [{'name': name, 'requests': len(items), 'tokens': total(items)['total']}
+                       for name, items in sorted(models.items())]}
+
+
+def summarize_requests(requests):
+    models = {}
+    counts = {}
+    for item in requests.values():
+        model = item['model']
+        if not isinstance(model, str) or not model.strip():
+            model = 'unknown'
+        if model not in models:
+            models[model] = dict.fromkeys(TOKEN_KEYS, 0)
+            counts[model] = 0
+        subtotal = models[model]
+        counts[model] += 1
+        for key in TOKEN_KEYS:
+            value = item['tokens'].get(key, 0)
+            if not isinstance(value, int):
+                # Preserve legacy sum order and Python's compensated float sum.
+                return _summarize_noninteger_requests(requests)
+            subtotal[key] += value
+    return {'requests': len(requests), 'tokens': total(list(models.values())),
+            'models': [{'name': name, 'requests': counts[name], 'tokens': finish_total(items)['total']}
                        for name, items in sorted(models.items())]}
 
 
