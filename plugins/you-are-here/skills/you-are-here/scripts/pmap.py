@@ -30,9 +30,10 @@ import time
 import urllib.parse
 
 from pmap_github_delta import GITHUB_LIMITS, github_delta
-from pmap_answers import answer_entries, answer_for, select_decision, decision_key
+from pmap_answers import answer_entries, answer_for, decision_for_answer, decision_keys
 from pmap_checklist import checklist, taskmaster_progress
 from pmap_summary_times import pending_answers
+from pmap_git_log import parse_commits
 
 SCHEMA_VERSION = 1
 PART_STATUS = ("done", "in_progress", "not_started", "stuck")
@@ -228,19 +229,12 @@ def worktree(repo):
 
 
 def log_commits(repo, rng, warnings):
-    fmt = "%x02%h%x03%cI%x03%D%x03%s"
-    ok, log = git(repo, "log", *rng, "--no-renames", "--name-only", f"--format={fmt}", timeout=60)
+    fmt = "%x00%h%x00%cI%x00%D%x00%s"
+    ok, log = git(repo, "log", *rng, "--no-renames", "--name-only", "-z", f"--format={fmt}", timeout=60, strip=False)
     if not ok:
         warnings.append(f"git log failed: {log[:200]}")
         return [], set()
-    commits, paths = [], set()
-    for block in log.split("\x02")[1:]:
-        head, _, files = block.partition("\n")
-        sha, date, decor, subject = (head.split("\x03") + ["", "", "", ""])[:4]
-        fl = [x for x in files.splitlines() if x.strip()]
-        paths.update(fl)
-        commits.append(dict(sha=sha, date=date, refs=decor, subject=subject, files=fl[:30], files_total=len(fl)))
-    return commits, paths
+    return parse_commits(log)
 
 
 def new_commit_range(repo, baseline, state, warnings):
@@ -1640,9 +1634,8 @@ def render_html(m, facts, marks, change_lines, style, prev_time, frames=None, an
     answers = load_answers(out_dir_of(facts)) if facts else []
     if m.get("decisions"):
         qs = []
-        for i, q in enumerate(m["decisions"]):
-            ans = answer_for(q, answers, m.get("decisions") or [])
-            did = decision_key(m["decisions"], i)
+        for q, did in zip(m["decisions"], decision_keys(m["decisions"])):
+            ans = answer_for(q, answers, m["decisions"])
             iso = parse_deadline(q.get("deadline"), m.get("generated_at"))
             prop = f' <span class="tag">{L["proposed"]}</span>' if q.get("proposed") else ""
             if q.get("reversible") is not True:
@@ -1680,7 +1673,7 @@ def render_html(m, facts, marks, change_lines, style, prev_time, frames=None, an
                 f'<form class="override-form" hidden>'
                 f'<input type="text" maxlength="240" aria-label="{attr(L["override"])}">'
                 f'<button type="submit">{html.escape(L["copy"])}</button></form></li>')
-        n_open = sum(1 for q in m["decisions"] if not answer_for(q, answers, m.get("decisions") or []))
+        n_open = sum(1 for q in m["decisions"] if not answer_for(q, answers, m["decisions"]))
         brief.append(f'<div class="brief-row decide"><span class="brief-k">{L["brief_wait"]}</span><div class="brief-v">'
                      f'<p class="nt">{n_open} {L["n_decisions"]}</p><ul>{"".join(qs)}</ul>'
                      f'<p class="hint">{html.escape(L["copy_hint"])}</p></div></div>')
@@ -1739,7 +1732,7 @@ def render_html(m, facts, marks, change_lines, style, prev_time, frames=None, an
         foot.append(f'{L["warnings"]}：' + r("; ".join(facts["warnings"])))
     footer = "".join(f"<p>{x}</p>" for x in foot)
 
-    expiring = sum(1 for q in (m.get("decisions") or []) if q.get("deadline") and not answer_for(q, answers, m.get("decisions") or []))
+    expiring = sum(1 for q in (m.get("decisions") or []) if q.get("deadline") and not answer_for(q, answers, m["decisions"]))
     pin_bits = [f'<b>{html.escape(L["you_are_here"])}</b>']
     if bottleneck_label:
         pin_bits.append(f'<span>{r(bottleneck_label)}</span>')
@@ -2130,7 +2123,7 @@ def summary_records(repo, d):
     if ns.get("title"):
         lines.append(f"Next step ({ns.get('owner') or 'unassigned'}): {ns['title']}")
     questions = [q for q in m.get("decisions") or []
-                 if isinstance(q, dict) and q.get("question") and not answer_for(q, answers, m.get("decisions") or [])]
+                 if isinstance(q, dict) and q.get("question") and not answer_for(q, answers, m["decisions"])]
     for q in questions[:4]:
         mode = f"default '{q.get('default')}' goes ahead {q.get('deadline')}" if q.get("deadline") and q.get("reversible") is True \
             else f"waits for the user (default '{q.get('default')}')"
@@ -2170,7 +2163,7 @@ def index_row(repo):
     rem = [x for x in m.get("remaining") or [] if x.get("status") != "done"]
     bn = next((n for n in (m.get("chain") or {}).get("nodes") or [] if n.get("bottleneck")), None)
     answers = load_answers(d)
-    decisions = [q for q in m.get("decisions") or [] if not answer_for(q, answers, m.get("decisions") or [])]
+    decisions = [q for q in m.get("decisions") or [] if not answer_for(q, answers, m["decisions"])]
     return {
         "repo": repo, "name": (m.get("project") or {}).get("name") or os.path.basename(repo),
         "page": os.path.join(d, "index.html"), "headline": m.get("headline") or "",
@@ -2273,7 +2266,7 @@ def cmd_answer(a):
     repo = repo_root(a.repo)
     d = out_dir(repo, a.out)
     m = load_json(os.path.join(d, "map.json"), {}) or {}
-    q = select_decision(m.get("decisions") or [], a.id, a.question)
+    q = decision_for_answer(m.get("decisions") or [], a.id, a.question)
     if not q and not a.question:
         sys.exit("pmap: no decision with that id in map.json; pass --question with the question text")
     entry = {"id": (q or {}).get("id") or a.id, "question": (q or {}).get("question") or a.question,
