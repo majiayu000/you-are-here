@@ -474,7 +474,7 @@ def glob_regex(g):
         else:
             out.append(re.escape(c))
             i += 1
-    return re.compile("".join(out) + "(?:/.*)?$")  # a glob naming a directory covers what is inside
+    return re.compile("".join(out) + r"(?:/.*)?\Z", re.DOTALL)  # include literal LFs in paths; match the absolute end
 
 
 def glob_base(g):
