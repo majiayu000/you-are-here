@@ -19,7 +19,8 @@ def check_staleness(repo, d, commits_at, hours, files_at, *,
         res.update(status="none", reason="no map yet")
         return res
     baseline = load_json(os.path.join(d, "baseline.json"), {}) or {}
-    rng = new_commit_range(repo, baseline, state, [])
+    current_refs = ref_shas(repo)
+    rng = new_commit_range(repo, current_refs, baseline, state, [])
     commits = 0
     if rng and rng[0] != "-n":  # "-n": no baseline at all, nothing to compare against
         ok, out = git(repo, "rev-list", "--count", *rng)
@@ -27,7 +28,7 @@ def check_staleness(repo, d, commits_at, hours, files_at, *,
     # A clean rewind or checkout to an already-covered commit has no new
     # reachable commits, but the rendered map still describes another ref state.
     covered_refs_changed = (not commits and isinstance(baseline.get("refs"), dict)
-                            and ref_shas(repo) != baseline["refs"])
+                            and current_refs != baseline["refs"])
     if "tags" in baseline:
         new_tags = sorted(set(tag_names(repo)) - set(baseline["tags"]))
     else:  # map rendered by an older version: fall back to tag dates
