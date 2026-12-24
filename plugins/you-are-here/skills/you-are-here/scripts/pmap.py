@@ -33,6 +33,7 @@ from pmap_github_delta import GITHUB_LIMITS, github_delta
 from pmap_answers import answer_entries, answer_for
 from pmap_checklist import checklist, taskmaster_progress
 from pmap_summary_times import pending_answers
+from pmap_git_log import parse_commits
 
 SCHEMA_VERSION = 1
 PART_STATUS = ("done", "in_progress", "not_started", "stuck")
@@ -228,19 +229,12 @@ def worktree(repo):
 
 
 def log_commits(repo, rng, warnings):
-    fmt = "%x02%h%x03%cI%x03%D%x03%s"
-    ok, log = git(repo, "log", *rng, "--no-renames", "--name-only", f"--format={fmt}", timeout=60)
+    fmt = "%x00%h%x00%cI%x00%D%x00%s"
+    ok, log = git(repo, "log", *rng, "--no-renames", "--name-only", "-z", f"--format={fmt}", timeout=60, strip=False)
     if not ok:
         warnings.append(f"git log failed: {log[:200]}")
         return [], set()
-    commits, paths = [], set()
-    for block in log.split("\x02")[1:]:
-        head, _, files = block.partition("\n")
-        sha, date, decor, subject = (head.split("\x03") + ["", "", "", ""])[:4]
-        fl = [x for x in files.splitlines() if x.strip()]
-        paths.update(fl)
-        commits.append(dict(sha=sha, date=date, refs=decor, subject=subject, files=fl[:30], files_total=len(fl)))
-    return commits, paths
+    return parse_commits(log)
 
 
 def new_commit_range(repo, baseline, state, warnings):

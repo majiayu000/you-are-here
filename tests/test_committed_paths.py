@@ -29,3 +29,21 @@ class CommittedPaths(unittest.TestCase):
         self.assertEqual(commit["files_total"], 31)
         self.assertEqual(facts["git"]["changed_files"], changed)
         self.assertEqual(facts["delta"]["touched_parts"], {"docs": 30, "core": 1})
+
+    @unittest.skipIf(os.name == "nt", "Windows does not allow control characters in filenames")
+    def test_committed_control_character_paths_are_exact(self):
+        self.r.cycle()
+        changed = ["src/a\tb.py", "src/line\nbreak.py", "docs/\nleading.md"]
+        for path in changed:
+            self.r.commit(path, "synthetic content\n", "update path")
+        sh("git", "-C", self.r.dir, "commit", "--allow-empty", "-qm", "empty marker", env=self.r.env)
+        self.r.pmap("collect", "--no-gh")
+        facts = self.r.facts()
+        self.assertEqual(facts["git"]["changed_files"], sorted(changed))
+        commits = facts["git"]["commits"]
+        self.assertEqual(commits[0]["subject"], "empty marker")
+        self.assertEqual(commits[0]["files"], [])
+        self.assertEqual(commits[0]["files_total"], 0)
+        self.assertEqual([c["files"] for c in commits[1:]], [[path] for path in reversed(changed)])
+        self.assertEqual(facts["delta"]["touched_parts"], {"docs": 1, "core": 2})
+        self.assertEqual(facts["delta"]["unmapped_files"], [])
