@@ -15,7 +15,6 @@ Agent-neutral (Claude Code, Codex, Grok, ...). Python 3.8+ stdlib only.
 DIR defaults to <repo>/.project-map (self-ignored via its own .gitignore).
 """
 import argparse
-import contextlib
 import datetime as dt
 import fnmatch
 import html
@@ -25,14 +24,14 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.parse
 
 from pmap_github_delta import GITHUB_LIMITS, github_delta
 from pmap_answers import answer_entries, answer_for, decision_for_answer, decision_keys
 from pmap_checklist import checklist, taskmaster_progress
-from pmap_summary_times import pending_answers
+from pmap_summary_times import pending_answers, recent_answers
+from pmap_storage import dump_json, load_json, locked, write_text
 from pmap_git_log import parse_commits
 from pmap_links import R, URL_RE, short_url
 from pmap_validation import PART_STATUS, MS_STATUS, OWNERS, EDGE_KIND, parse_deadline, validate
@@ -68,65 +67,6 @@ GIT_ENV = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
 def git(repo, *args, timeout=30, strip=True):
     # read-only: no optional index refresh, raw (unquoted) paths
     return run(["git", "-C", repo, "-c", "core.quotepath=off", *args], timeout=timeout, env=GIT_ENV, strip=strip)
-
-
-def load_json(path, default=None, *, encoding="utf-8"):
-    try:
-        with open(path, encoding=encoding) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return default
-
-
-def write_text(path, text):
-    """Atomic write through a unique temp file, safe against concurrent writers."""
-    d = os.path.dirname(path)
-    os.makedirs(d, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-", suffix=os.path.basename(path))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
-        umask = os.umask(0)
-        os.umask(umask)
-        os.chmod(tmp, 0o666 & ~umask)  # mkstemp makes 0600; give the map normal file permissions
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        raise
-
-
-def dump_json(path, data):
-    write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-
-
-@contextlib.contextmanager
-def locked(d, stale=900):
-    """One collect/render at a time per output dir. A lock older than `stale` seconds is taken over."""
-    lock = os.path.join(d, ".lock")
-    for _ in range(2):
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, str(os.getpid()).encode())
-            os.close(fd)
-            break
-        except FileExistsError:
-            try:
-                age = time.time() - os.path.getmtime(lock)
-            except OSError:
-                continue
-            if age < stale:
-                sys.exit(f"pmap: another run is using {d} (lock {int(age)}s old); try again shortly")
-            os.remove(lock)
-    else:
-        sys.exit(f"pmap: could not take the lock in {d}")
-    try:
-        yield
-    finally:
-        try:
-            os.remove(lock)
-        except OSError:
-            pass
 
 
 def out_dir(repo, out):
@@ -544,7 +484,8 @@ def collect(repo, d, no_gh):
     tags = tag_names(repo)
     facts["plans"] = collect_plans(repo)
     since_render = state.get("last_render")
-    facts["answers"] = [x for x in load_answers(d) if not since_render or (x.get("at") or "") >= since_render]
+    answers = load_answers(d)
+    facts["answers"] = recent_answers(answers, since_render) if since_render else answers
     if incremental:
         old_fp = baseline.get("worktree_fp")
         if old_fp is not None:
