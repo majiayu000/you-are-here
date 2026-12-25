@@ -1561,7 +1561,7 @@ def render(repo, d):
             print(f"error: {e}")
         sys.exit(1)
     style = load_style(m)
-    m.setdefault("style", {})["lang"] = style["lang"]
+    m["style"] = {**(m.get("style") or {}), "lang": style["lang"]}
     m.setdefault("generated_at", now_iso())
     facts = load_json(os.path.join(d, "facts.json"))
     if isinstance(facts, dict):
