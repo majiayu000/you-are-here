@@ -1,10 +1,24 @@
-"""Normalization and matching of stored project decision answers."""
+"""Storage, normalization and matching of project decision answers."""
+import os
+
+from pmap_storage import dump_json, load_json, locked
 
 
 def answer_entries(data):
     if not isinstance(data, list):
         return []
     return [x for x in data if isinstance(x, dict) and x.get("answer")]
+
+
+def load_answers(d):
+    return answer_entries(load_json(os.path.join(d, "answers.json"), []))
+
+
+def append_answer(d, entry):
+    with locked(d):
+        answers = load_json(os.path.join(d, "answers.json"), []) or []
+        answers.append(entry)
+        dump_json(os.path.join(d, "answers.json"), answers)
 
 
 def answer_for(q, answers, decisions):
@@ -26,6 +40,57 @@ def answer_for(q, answers, decisions):
         ):
             hit = x
     return hit
+
+
+def answer_lookup(answers, decisions):
+    """Index the saved answers once for a full map, retaining last-match semantics."""
+    if not decisions:
+        return lambda q: answer_for(q, answers, decisions)
+    first, duplicates, positional = {}, set(), {}
+    for q, key in zip(decisions, decision_keys(decisions)):
+        if not isinstance(q, dict):
+            continue
+        positional.setdefault(id(q), key)
+        question = q.get("question")
+        if isinstance(question, str):
+            question = question.strip()
+            if first.setdefault(question, id(q)) != id(q):
+                duplicates.add(question)
+
+    by_id, by_text, by_pair = {}, {}, {}
+    missing = (-1, None)
+    for index, answer in enumerate(answers):
+        aid = answer.get("id")
+        text = answer.get("question")
+        hit = (index, answer)
+        if isinstance(aid, str):
+            by_id[aid] = hit
+        if isinstance(text, str):
+            text = text.strip()
+            by_text[text] = hit
+            if isinstance(aid, str):
+                by_pair[aid, text] = hit
+
+    def lookup(q):
+        aid = q.get("id")
+        # The summary can also consume unvalidated legacy decisions.
+        if aid and not isinstance(aid, str):
+            return answer_for(q, answers, decisions)
+        question = q.get("question")
+        question = question.strip() if isinstance(question, str) else ""
+        hit = by_id.get(aid, missing) if aid else missing
+        if question:
+            if question not in duplicates:
+                candidate = by_text.get(question, missing)
+            elif not aid:
+                candidate = by_pair.get((positional.get(id(q)), question), missing)
+            else:
+                candidate = missing
+            if candidate[0] > hit[0]:
+                hit = candidate
+        return hit[1]
+
+    return lookup
 
 
 def decision_keys(decisions):

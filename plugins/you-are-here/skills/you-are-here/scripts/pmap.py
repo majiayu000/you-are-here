@@ -28,7 +28,8 @@ import time
 import urllib.parse
 
 from pmap_github_delta import GITHUB_LIMITS, github_delta
-from pmap_answers import answer_entries, answer_for, decision_for_answer, decision_keys
+from pmap_answers import (answer_entries, answer_for, answer_lookup, append_answer,
+                          decision_for_answer, decision_keys, load_answers)
 from pmap_checklist import checklist, taskmaster_progress
 from pmap_summary_times import pending_answers, recent_answers
 from pmap_storage import dump_json, load_json, locked, write_text
@@ -1245,11 +1246,11 @@ def render_html(m, facts, marks, change_lines, style, prev_time, frames=None, an
                  f'<p class="nt">{who}{r(ns["title"])}</p>{why}'
                  + (f'<details><summary>{L["how"]}</summary>{how}{unl}</details>' if how or unl else "") + "</div></div>")
     side = []
-    answers = load_answers(out_dir_of(facts)) if facts else []
+    answer_for = answer_lookup(load_answers(out_dir_of(facts)) if facts else [], m.get("decisions") or [])
     if m.get("decisions"):
         qs = []
         for q, did in zip(m["decisions"], decision_keys(m["decisions"])):
-            ans = answer_for(q, answers, m["decisions"])
+            ans = answer_for(q)
             iso = parse_deadline(q.get("deadline"), m.get("generated_at"))
             prop = f' <span class="tag">{L["proposed"]}</span>' if q.get("proposed") else ""
             if q.get("reversible") is not True:
@@ -1287,7 +1288,7 @@ def render_html(m, facts, marks, change_lines, style, prev_time, frames=None, an
                 f'<form class="override-form" hidden>'
                 f'<input type="text" maxlength="240" aria-label="{attr(L["override"])}">'
                 f'<button type="submit">{html.escape(L["copy"])}</button></form></li>')
-        n_open = sum(1 for q in m["decisions"] if not answer_for(q, answers, m["decisions"]))
+        n_open = sum(1 for q in m["decisions"] if not answer_for(q))
         brief.append(f'<div class="brief-row decide"><span class="brief-k">{L["brief_wait"]}</span><div class="brief-v">'
                      f'<p class="nt">{n_open} {L["n_decisions"]}</p><ul>{"".join(qs)}</ul>'
                      f'<p class="hint">{html.escape(L["copy_hint"])}</p></div></div>')
@@ -1346,7 +1347,7 @@ def render_html(m, facts, marks, change_lines, style, prev_time, frames=None, an
         foot.append(f'{L["warnings"]}：' + r("; ".join(facts["warnings"])))
     footer = "".join(f"<p>{x}</p>" for x in foot)
 
-    expiring = sum(1 for q in (m.get("decisions") or []) if q.get("deadline") and not answer_for(q, answers, m["decisions"]))
+    expiring = sum(1 for q in (m.get("decisions") or []) if q.get("deadline") and not answer_for(q))
     pin_bits = [f'<b>{html.escape(L["you_are_here"])}</b>']
     if bottleneck_label:
         pin_bits.append(f'<span>{r(bottleneck_label)}</span>')
@@ -1736,8 +1737,9 @@ def summary_records(repo, d):
     ns = m.get("next_step") if isinstance(m.get("next_step"), dict) else {}
     if ns.get("title"):
         lines.append(f"Next step ({ns.get('owner') or 'unassigned'}): {ns['title']}")
+    answer_for = answer_lookup(answers, m.get("decisions") or [])
     questions = [q for q in m.get("decisions") or []
-                 if isinstance(q, dict) and q.get("question") and not answer_for(q, answers, m["decisions"])]
+                 if isinstance(q, dict) and q.get("question") and not answer_for(q)]
     for q in questions[:4]:
         mode = f"default '{q.get('default')}' goes ahead {q.get('deadline')}" if q.get("deadline") and q.get("reversible") is True \
             else f"waits for the user (default '{q.get('default')}')"
@@ -1776,8 +1778,8 @@ def index_row(repo):
     cur = next((x for x in m.get("milestones") or [] if x.get("status") == "current"), None)
     rem = [x for x in m.get("remaining") or [] if x.get("status") != "done"]
     bn = next((n for n in (m.get("chain") or {}).get("nodes") or [] if n.get("bottleneck")), None)
-    answers = load_answers(d)
-    decisions = [q for q in m.get("decisions") or [] if not answer_for(q, answers, m["decisions"])]
+    answer_for = answer_lookup(load_answers(d), m.get("decisions") or [])
+    decisions = [q for q in m.get("decisions") or [] if not answer_for(q)]
     return {
         "repo": repo, "name": (m.get("project") or {}).get("name") or os.path.basename(repo),
         "page": os.path.join(d, "index.html"), "headline": m.get("headline") or "",
@@ -1871,10 +1873,6 @@ def cmd_index(a):
     print(f"index: {out}")
 
 
-def load_answers(d):
-    return answer_entries(load_json(os.path.join(d, "answers.json"), []))
-
-
 def cmd_answer(a):
     """Record the user's answer to a decision, so every agent (and background refreshes) can act on it."""
     repo = repo_root(a.repo)
@@ -1885,10 +1883,7 @@ def cmd_answer(a):
         sys.exit("pmap: no decision with that id in map.json; pass --question with the question text")
     entry = {"id": (q or {}).get("id") or a.id, "question": (q or {}).get("question") or a.question,
              "answer": a.answer, "at": now_iso()}
-    with locked(d):
-        answers = load_json(os.path.join(d, "answers.json"), []) or []
-        answers.append(entry)
-        dump_json(os.path.join(d, "answers.json"), answers)
+    append_answer(d, entry)
     print(f"recorded: {entry['question']} -> {entry['answer']}")
 
 
