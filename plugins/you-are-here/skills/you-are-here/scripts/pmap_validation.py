@@ -75,13 +75,12 @@ def validate(m):
         if not isinstance(v, list):
             errs.append(f"{where}{key}: must be a list")
             return []
-        good = []
+        # Keep shape errors ahead of all field errors, but do not retain a
+        # second list containing one index/object tuple per valid row.
         for i, x in enumerate(v):
-            if isinstance(x, dict):
-                good.append((i, x))
-            else:
+            if not isinstance(x, dict):
                 errs.append(f"{where}{key}[{i}]: must be an object")
-        return good
+        return ((i, x) for i, x in enumerate(v) if isinstance(x, dict))
 
     if not isinstance(m, dict):
         return ["map.json must be an object"]
@@ -98,8 +97,9 @@ def validate(m):
     str_list(m, "sources", "")
 
     ids = set()
-    parts = dicts(m, "parts", "")
-    for i, p in parts:
+    has_part = False
+    for i, p in dicts(m, "parts", ""):
+        has_part = True
         w = f"parts[{i}]"
         need(p, "id", w)
         need(p, "name", w)
@@ -123,7 +123,7 @@ def validate(m):
             errs.append(f"{w}.id: duplicate {p['id']}")
         if isinstance(p.get("id"), str):
             ids.add(p["id"])
-    if not parts:
+    if not has_part:
         errs.append("parts: at least one part")
 
     cur = 0
