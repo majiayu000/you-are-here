@@ -88,8 +88,9 @@ def validate(m):
     if isinstance(m.get("project"), dict):
         need(m["project"], "name", "project")
         opt(m["project"], "summary", "project", str)
-    for key in ("style",):
-        opt(m, key, "", dict)
+    if opt(m, "style", "", dict) and isinstance(m.get("style"), dict):
+        for key in ("theme", "accent", "lang"):
+            opt(m["style"], key, "style", str)
     for key in ("generated_at", "lang"):
         opt(m, key, "", str)
     str_list(m, "uncertain", "")
