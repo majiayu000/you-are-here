@@ -81,10 +81,10 @@ def out_dir(repo, out):
 
 
 def repo_root(path):
-    ok, top = git(os.path.abspath(path), "rev-parse", "--show-toplevel")
+    ok, top = git(os.path.abspath(path), "rev-parse", "--show-toplevel", strip=False)
     if not ok:
         sys.exit(f"pmap: not a git repository: {path}")
-    return top
+    return top[:-1]  # Git emits one terminating LF; preserve literal path whitespace.
 
 
 def parse_remote(url):

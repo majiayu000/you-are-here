@@ -98,8 +98,10 @@ def emit(event, text):
 
 def find_repo(cwd):
     import pmap
-    ok, top = pmap.git(cwd or ".", "rev-parse", "--show-toplevel")
-    return top if ok and top else None
+    try:
+        return pmap.repo_root(cwd or ".")
+    except SystemExit:
+        return None
 
 
 def recent(path, minutes):
