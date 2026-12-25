@@ -1,6 +1,7 @@
 """Validate project-map data before rendering or indexing."""
 import datetime as dt
 import re
+from functools import lru_cache
 
 
 PART_STATUS = ("done", "in_progress", "not_started", "stuck")
@@ -248,3 +249,29 @@ def validate(m):
         elif kind == "text":
             opt(p, "text", w, str)
     return errs
+
+
+def overlap_warnings(parts, clean_path, glob_base, glob_regex):
+    """Lint path ownership in display order, compiling each needed glob once per map."""
+    w = []
+    compile_glob = lru_cache(maxsize=None)(glob_regex)
+    owners = []
+    for p in parts:
+        for x in p.get("paths") or []:
+            x = clean_path(x)
+            owners.append((x, glob_base(x), any(c in x for c in "*?["), p["id"]))
+    seen_pairs = set()
+    for x, bx, gx, a in owners:
+        for y, by, gy, b in owners:
+            if a >= b or (a, b) in seen_pairs or not bx or not by:
+                continue
+            # literal paths: one contains the other. With a glob: the other's base lies inside its base
+            # and the glob could reach it. Two globs in the same base are reported, to be safe.
+            hit = (bx == by or by.startswith(bx + "/") and (not gx or compile_glob(x).match(by) or "**" in x)
+                   or bx.startswith(by + "/") and (not gy or compile_glob(y).match(bx) or "**" in y))
+            if not gx and not gy:
+                hit = x == y or x.startswith(y + "/") or y.startswith(x + "/")
+            if hit:
+                seen_pairs.add((a, b))
+                w.append(f"parts {a} and {b}: paths overlap ({x} / {y}); give each file one owner")
+    return w

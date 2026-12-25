@@ -34,7 +34,7 @@ from pmap_summary_times import pending_answers, recent_answers
 from pmap_storage import dump_json, load_json, locked, write_text
 from pmap_git_log import parse_commits
 from pmap_links import R, URL_RE, short_url
-from pmap_validation import PART_STATUS, MS_STATUS, OWNERS, EDGE_KIND, parse_deadline, validate
+from pmap_validation import PART_STATUS, MS_STATUS, OWNERS, EDGE_KIND, parse_deadline, validate, overlap_warnings
 
 SCHEMA_VERSION = 1
 EVIDENCE_RE = re.compile(r"^(#\d+|[0-9a-f]{7,40}|`[^`\n]+`|run:\d+|https?://\S+|[\w./-]+\.[A-Za-z0-9]{1,6})$")
@@ -568,25 +568,7 @@ def lint(m):
         if a is not None and b is not None and a > b:
             w.append(f"chain.edges {e['from']}->{e['to']}: points backwards; from must finish before to")
     # parts: one owner per path, evidence in a checkable form, done means done
-    owners = []
-    for p in parts:
-        for x in p.get("paths") or []:
-            x = clean_path(x)
-            owners.append((x, glob_base(x), any(c in x for c in "*?["), p["id"]))
-    seen_pairs = set()
-    for x, bx, gx, a in owners:
-        for y, by, gy, b in owners:
-            if a >= b or (a, b) in seen_pairs or not bx or not by:
-                continue
-            # literal paths: one contains the other. With a glob: the other's base lies inside its base
-            # and the glob could reach it. Two globs in the same base are reported, to be safe.
-            hit = (bx == by or by.startswith(bx + "/") and (not gx or glob_regex(x).match(by) or "**" in x)
-                   or bx.startswith(by + "/") and (not gy or glob_regex(y).match(bx) or "**" in y))
-            if not gx and not gy:
-                hit = x == y or x.startswith(y + "/") or y.startswith(x + "/")
-            if hit:
-                seen_pairs.add((a, b))
-                w.append(f"parts {a} and {b}: paths overlap ({x} / {y}); give each file one owner")
+    w.extend(overlap_warnings(parts, clean_path, glob_base, glob_regex))
     for p in parts:
         for ev in p.get("evidence") or []:
             if not EVIDENCE_RE.match(ev.strip()):
