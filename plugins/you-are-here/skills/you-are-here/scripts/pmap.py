@@ -34,6 +34,7 @@ from pmap_summary_times import pending_answers, recent_answers
 from pmap_storage import dump_json, load_json, locked, write_text
 from pmap_git_log import parse_commits
 from pmap_links import R, URL_RE, short_url
+from pmap_unmapped import unmapped_files
 from pmap_validation import PART_STATUS, MS_STATUS, OWNERS, EDGE_KIND, parse_deadline, validate, overlap_warnings
 
 SCHEMA_VERSION = 1
@@ -840,26 +841,6 @@ def peek_db(facts):
     for p in gh.get("prs") or []:
         prs[str(p.get("number"))] = p.get("title") or ""
     return {"issues": issues, "commits": commits, "prs": prs, "files": files}
-
-
-def unmapped_files(facts, parts):
-    """Files the next incremental pass cannot attach to a part."""
-    delta = (facts or {}).get("delta") or {}
-    raw = []
-    if isinstance(delta.get("unmapped_files"), list):
-        raw.extend(delta["unmapped_files"])
-    if isinstance(delta.get("worktree_changed"), list):
-        raw.extend(delta["worktree_changed"])
-    prefixes = [x.rstrip("*").rstrip("/") for p in parts for x in (p.get("paths") or []) if x]
-    out = []
-    for f in raw:
-        f = str(f).split(" -> ")[-1].strip().strip('"')
-        if not f or f in out:
-            continue
-        if any(f == x or f.startswith(x + "/") for x in prefixes):
-            continue
-        out.append(f)
-    return out[:40]
 
 
 def fork_decision(m):
