@@ -1,4 +1,5 @@
 """Read Markdown and Taskmaster plan progress."""
+import heapq
 import re
 
 
@@ -76,3 +77,12 @@ def taskmaster_progress(data):
         elif normalized != "cancelled" and len(open_items) < 8:
             open_items.append(f"#{task.get('id')} {str(task.get('title'))[:90]} ({status})")
     return done, total, open_items
+
+
+def newest_plans(entries):
+    """Keep only the newest 30 plans, preserving discovery order for equal mtimes."""
+    plans = [plan for _, plan in heapq.nlargest(30, entries, key=lambda entry: entry[0])]
+    for plan in plans:
+        if plan["done"] is None:
+            plan["note"] = "no checkboxes: tasks listed as headings, completion tracked elsewhere"
+    return plans
