@@ -949,17 +949,16 @@ def frame_from(m):
 
 def build_frames(history_dir, current):
     """Previous snapshots plus the map being rendered. Change text is between neighbours."""
-    src = []
+    paths = []
     if history_dir and os.path.isdir(history_dir):
-        for name in sorted(os.listdir(history_dir)):
-            if not name.endswith(".json"):
-                continue
-            prev = load_json(os.path.join(history_dir, name))
-            if isinstance(prev, dict) and prev.get("parts"):
-                src.append(prev)
-    src.append(current)
+        paths = [os.path.join(history_dir, name) for name in sorted(os.listdir(history_dir))
+                 if name.endswith(".json")]
+    paths.append(None)  # current follows every saved snapshot
     frames, prev_m = [], None
-    for item in src:
+    for path in paths:
+        item = current if path is None else load_json(path)
+        if path is not None and (not isinstance(item, dict) or not item.get("parts")):
+            continue
         fr = frame_from(item)
         if prev_m is not None:
             _, lines = diff_maps(prev_m, item)
@@ -970,9 +969,9 @@ def build_frames(history_dir, current):
             fr["changes"] = frames[-1]["changes"]
             frames[-1] = fr
         else:
-            frames.append(fr)
+            frames = frames[-7:] + [fr]  # retain only the last eight distinct updates
         prev_m = item
-    return frames[-8:]  # bound distinct updates, not repeated renderings of the same map
+    return frames
 
 
 def render_analysis(report, lang, collected_at=None):
