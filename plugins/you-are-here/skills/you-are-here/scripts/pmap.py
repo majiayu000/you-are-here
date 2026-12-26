@@ -15,7 +15,6 @@ Agent-neutral (Claude Code, Codex, Grok, ...). Python 3.8+ stdlib only.
 DIR defaults to <repo>/.project-map (self-ignored via its own .gitignore).
 """
 import argparse
-import contextlib
 import datetime as dt
 import fnmatch
 import html
@@ -25,24 +24,24 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.parse
 
 from pmap_github_delta import GITHUB_LIMITS, github_delta
-from pmap_answers import answer_entries, answer_for, decision_for_answer, decision_keys
+from pmap_answers import (answer_entries, answer_for, answer_lookup, append_answer,
+                          decision_for_answer, decision_keys, load_answers)
 from pmap_checklist import checklist, taskmaster_progress
-from pmap_summary_times import pending_answers
+from pmap_summary_times import pending_answers, recent_answers
+from pmap_storage import dump_json, load_json, locked, write_text
 from pmap_git_log import parse_commits
 from pmap_staleness import check_staleness
+from pmap_links import R, URL_RE, short_url
+from pmap_unmapped import unmapped_files
+from pmap_validation import PART_STATUS, MS_STATUS, OWNERS, EDGE_KIND, parse_deadline, validate, overlap_warnings
 
 SCHEMA_VERSION = 1
-PART_STATUS = ("done", "in_progress", "not_started", "stuck")
-MS_STATUS = ("done", "current", "future")
-OWNERS = ("user", "agent")
 EVIDENCE_RE = re.compile(r"^(#\d+|[0-9a-f]{7,40}|`[^`\n]+`|run:\d+|https?://\S+|[\w./-]+\.[A-Za-z0-9]{1,6})$")
 BUDGET = {"headline": 160, "summary": 160, "sub": 40, "next_step": 90, "uncertain_items": 5, "uncertain": 160}
-EDGE_KIND = ("evidence", "inferred")
 STYLE_FILE = os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "you-are-here", "style.json"
 )
@@ -73,65 +72,6 @@ def git(repo, *args, timeout=30, strip=True):
     return run(["git", "-C", repo, "-c", "core.quotepath=off", *args], timeout=timeout, env=GIT_ENV, strip=strip)
 
 
-def load_json(path, default=None, *, encoding="utf-8"):
-    try:
-        with open(path, encoding=encoding) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return default
-
-
-def write_text(path, text):
-    """Atomic write through a unique temp file, safe against concurrent writers."""
-    d = os.path.dirname(path)
-    os.makedirs(d, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-", suffix=os.path.basename(path))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
-        umask = os.umask(0)
-        os.umask(umask)
-        os.chmod(tmp, 0o666 & ~umask)  # mkstemp makes 0600; give the map normal file permissions
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        raise
-
-
-def dump_json(path, data):
-    write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-
-
-@contextlib.contextmanager
-def locked(d, stale=900):
-    """One collect/render at a time per output dir. A lock older than `stale` seconds is taken over."""
-    lock = os.path.join(d, ".lock")
-    for _ in range(2):
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, str(os.getpid()).encode())
-            os.close(fd)
-            break
-        except FileExistsError:
-            try:
-                age = time.time() - os.path.getmtime(lock)
-            except OSError:
-                continue
-            if age < stale:
-                sys.exit(f"pmap: another run is using {d} (lock {int(age)}s old); try again shortly")
-            os.remove(lock)
-    else:
-        sys.exit(f"pmap: could not take the lock in {d}")
-    try:
-        yield
-    finally:
-        try:
-            os.remove(lock)
-        except OSError:
-            pass
-
-
 def out_dir(repo, out):
     d = os.path.abspath(out) if out else os.path.join(repo, ".project-map")
     created = not os.path.exists(d)
@@ -144,10 +84,10 @@ def out_dir(repo, out):
 
 
 def repo_root(path):
-    ok, top = git(os.path.abspath(path), "rev-parse", "--show-toplevel")
+    ok, top = git(os.path.abspath(path), "rev-parse", "--show-toplevel", strip=False)
     if not ok:
         sys.exit(f"pmap: not a git repository: {path}")
-    return top
+    return top[:-1]  # Git emits one terminating LF; preserve literal path whitespace.
 
 
 def parse_remote(url):
@@ -547,7 +487,8 @@ def collect(repo, d, no_gh):
     tags = tag_names(repo)
     facts["plans"] = collect_plans(repo)
     since_render = state.get("last_render")
-    facts["answers"] = [x for x in load_answers(d) if not since_render or (x.get("at") or "") >= since_render]
+    answers = load_answers(d)
+    facts["answers"] = recent_answers(answers, since_render) if since_render else answers
     if incremental:
         old_fp = baseline.get("worktree_fp")
         if old_fp is not None:
@@ -604,210 +545,6 @@ def collect(repo, d, no_gh):
 
 # ---------------------------------------------------------------- validate
 
-def validate(m):
-    errs = []
-
-    def is_str(v):
-        return isinstance(v, str) and v.strip() != ""
-
-    def need(obj, key, where, typ=str):
-        v = obj.get(key)
-        if not isinstance(v, typ) or (typ is str and not v.strip()):
-            errs.append(f"{where}.{key}: required {typ.__name__}")
-
-    def opt(obj, key, where, typ):
-        v = obj.get(key)
-        if v is not None and not isinstance(v, typ):
-            errs.append(f"{where}.{key}: must be {typ.__name__ if not isinstance(typ, tuple) else '/'.join(t.__name__ for t in typ)}")
-            return False
-        return True
-
-    def str_list(obj, key, where):
-        v = obj.get(key)
-        if v is not None and not (isinstance(v, list) and all(is_str(x) for x in v)):
-            errs.append(f"{where}.{key}: must be a list of non-empty strings")
-
-    def dicts(obj, key, where):
-        """A list of objects at obj[key] (missing/null -> []); reports type errors."""
-        v = obj.get(key)
-        if v is None:
-            return []
-        if not isinstance(v, list):
-            errs.append(f"{where}{key}: must be a list")
-            return []
-        good = []
-        for i, x in enumerate(v):
-            if isinstance(x, dict):
-                good.append((i, x))
-            else:
-                errs.append(f"{where}{key}[{i}]: must be an object")
-        return good
-
-    if not isinstance(m, dict):
-        return ["map.json must be an object"]
-    need(m, "project", "", dict)
-    if isinstance(m.get("project"), dict):
-        need(m["project"], "name", "project")
-        opt(m["project"], "summary", "project", str)
-    for key in ("style",):
-        opt(m, key, "", dict)
-    for key in ("generated_at", "lang"):
-        opt(m, key, "", str)
-    str_list(m, "uncertain", "")
-    str_list(m, "sources", "")
-
-    ids = set()
-    parts = dicts(m, "parts", "")
-    for i, p in parts:
-        w = f"parts[{i}]"
-        need(p, "id", w)
-        need(p, "name", w)
-        for k in ("summary", "waiting_on", "open"):
-            opt(p, k, w, str)
-        if p.get("status") not in PART_STATUS:
-            errs.append(f"{w}.status: one of {PART_STATUS}")
-        if p.get("status") == "stuck" and not is_str(p.get("waiting_on")):
-            errs.append(f"{w}.waiting_on: required when status is stuck")
-        str_list(p, "evidence", w)
-        str_list(p, "paths", w)
-        opt(p, "inferred", w, bool)
-        if not p.get("evidence") and p.get("inferred") is not True:
-            errs.append(f"{w}: give evidence[] or mark inferred: true")
-        pr = p.get("progress")
-        if pr is not None and not (isinstance(pr, dict) and type(pr.get("done")) is int
-                                   and type(pr.get("total")) is int and pr["total"] > 0
-                                   and 0 <= pr["done"] <= pr["total"] and isinstance(pr.get("label", ""), str)):
-            errs.append(f"{w}.progress: {{done:int 0..total, total:int>0, label?:str}}")
-        if isinstance(p.get("id"), str) and p["id"] in ids:
-            errs.append(f"{w}.id: duplicate {p['id']}")
-        if isinstance(p.get("id"), str):
-            ids.add(p["id"])
-    if not parts:
-        errs.append("parts: at least one part")
-
-    cur = 0
-    ms = dicts(m, "milestones", "")
-    for i, s in ms:
-        w = f"milestones[{i}]"
-        need(s, "name", w)
-        for k in ("date", "note"):
-            opt(s, k, w, str)
-        opt(s, "proposed", w, bool)
-        if s.get("status") not in MS_STATUS:
-            errs.append(f"{w}.status: one of {MS_STATUS}")
-        cur += s.get("status") == "current"
-    if cur > 1:
-        errs.append("milestones: at most one may be status current")
-    remaining_ids = set()
-    for i, r in dicts(m, "remaining", ""):
-        need(r, "id", f"remaining[{i}]")
-        rid = r.get("id")
-        if isinstance(rid, str):
-            if rid in remaining_ids:
-                errs.append(f"remaining[{i}].id: duplicate {rid}")
-            remaining_ids.add(rid)
-        need(r, "label", f"remaining[{i}]")
-        opt(r, "note", f"remaining[{i}]", str)
-        if r.get("status") not in PART_STATUS:
-            errs.append(f"remaining[{i}].status: one of {PART_STATUS}")
-        if r.get("part") is not None and not (isinstance(r.get("part"), str) and r["part"] in ids):
-            errs.append(f"remaining[{i}].part: unknown part id")
-
-    opt(m, "headline", "", str)
-    if isinstance(m.get("next_step"), dict):
-        ns = m["next_step"]
-        need(ns, "title", "next_step")
-        for k in ("why", "action", "unblocks"):
-            opt(ns, k, "next_step", str)
-        if ns.get("owner") is not None and ns.get("owner") not in OWNERS:
-            errs.append(f"next_step.owner: one of {OWNERS}")
-    else:
-        errs.append("next_step: required {title, why}")
-    dec_opts = {}
-    for i, q in dicts(m, "decisions", ""):
-        w = f"decisions[{i}]"
-        need(q, "question", w)
-        need(q, "default", w)
-        opt(q, "deadline", w, str)
-        deadline = q.get("deadline")
-        if isinstance(deadline, str) and deadline and parse_deadline(deadline, m.get("generated_at")) is None:
-            errs.append(f"{w}.deadline: use an ISO timestamp, MM-DD HH:MM, or HH:MM")
-        opt(q, "proposed", w, bool)
-        opt(q, "reversible", w, bool)
-        opts = q.get("options")
-        if opts is not None:
-            if not isinstance(opts, list) or not opts or not all(is_str(x) for x in opts):
-                errs.append(f"{w}.options: non-empty list of strings")
-                opts = None
-            elif q.get("default") not in opts:
-                errs.append(f"{w}.default: must be one of options")
-        # a default that goes ahead on its own is only allowed for reversible, local choices
-        if q.get("deadline") and q.get("reversible") is not True:
-            errs.append(f"{w}.deadline: only for reversible choices; set reversible: true, or drop the "
-                        f"deadline so it waits for the user (push, publish, merge, delete, spend...)")
-        if q.get("id") is not None:
-            if not is_str(q.get("id")):
-                errs.append(f"{w}.id: must be a non-empty string")
-            elif q["id"] in dec_opts:
-                errs.append(f"{w}.id: duplicate {q['id']}")
-            else:
-                dec_opts[q["id"]] = opts or []
-
-    if opt(m, "chain", "", dict):
-        ch = m.get("chain") or {}
-        opt(ch, "title", "chain", str)
-        nids = set()
-        for i, n in dicts(ch, "nodes", "chain."):
-            w = f"chain.nodes[{i}]"
-            need(n, "id", w)
-            need(n, "label", w)
-            opt(n, "sub", w, str)
-            opt(n, "bottleneck", w, bool)
-            if n.get("status") is not None and n.get("status") not in PART_STATUS:
-                errs.append(f"{w}.status: one of {PART_STATUS}")
-            if n.get("part") is not None and not (isinstance(n.get("part"), str) and n["part"] in ids):
-                errs.append(f"{w}.part: unknown part id")
-            iff = n.get("if")
-            if iff is not None:
-                if not (isinstance(iff, dict) and is_str(iff.get("decision"))
-                        and type(iff.get("option")) is int):
-                    errs.append(f"{w}.if: {{decision, option: int}}")
-                elif iff["decision"] not in dec_opts:
-                    errs.append(f"{w}.if.decision: unknown decision id")
-                elif not dec_opts[iff["decision"]]:
-                    errs.append(f"{w}.if.decision: that decision needs options")
-                elif not 0 <= iff["option"] < len(dec_opts[iff["decision"]]):
-                    errs.append(f"{w}.if.option: out of range")
-            if isinstance(n.get("id"), str):
-                nids.add(n["id"])
-        for i, e in dicts(ch, "edges", "chain."):
-            w = f"chain.edges[{i}]"
-            if not all(isinstance(e.get(k), str) and e[k] in nids for k in ("from", "to")):
-                errs.append(f"{w}: from/to must be node ids")
-            if e.get("kind") not in EDGE_KIND:
-                errs.append(f"{w}.kind: one of {EDGE_KIND}")
-            opt(e, "why", w, str)
-            if e.get("kind") == "evidence" and not is_str(e.get("why")):
-                errs.append(f"{w}.why: required for evidence edges")
-
-    for i, p in dicts(m, "panels", ""):
-        w = f"panels[{i}]"
-        need(p, "title", w)
-        opt(p, "hint", w, str)
-        kind = p.get("kind")
-        if kind not in ("table", "list", "text"):
-            errs.append(f"{w}.kind: table|list|text")
-        elif kind == "table":
-            if not (isinstance(p.get("columns", []), list) and isinstance(p.get("rows", []), list)
-                    and all(isinstance(r, list) for r in p.get("rows", []))):
-                errs.append(f"{w}: table needs columns[] and rows[[...]]")
-        elif kind == "list" and not isinstance(p.get("items", []), list):
-            errs.append(f"{w}.items: must be a list")
-        elif kind == "text":
-            opt(p, "text", w, str)
-    return errs
-
-
 def main_path(m):
     """Chain nodes on the path the page draws by default (fork nodes of non-default options removed)."""
     nodes = (m.get("chain") or {}).get("nodes") or []
@@ -834,25 +571,7 @@ def lint(m):
         if a is not None and b is not None and a > b:
             w.append(f"chain.edges {e['from']}->{e['to']}: points backwards; from must finish before to")
     # parts: one owner per path, evidence in a checkable form, done means done
-    owners = []
-    for p in parts:
-        for x in p.get("paths") or []:
-            x = clean_path(x)
-            owners.append((x, glob_base(x), any(c in x for c in "*?["), p["id"]))
-    seen_pairs = set()
-    for x, bx, gx, a in owners:
-        for y, by, gy, b in owners:
-            if a >= b or (a, b) in seen_pairs or not bx or not by:
-                continue
-            # literal paths: one contains the other. With a glob: the other's base lies inside its base
-            # and the glob could reach it. Two globs in the same base are reported, to be safe.
-            hit = (bx == by or by.startswith(bx + "/") and (not gx or glob_regex(x).match(by) or "**" in x)
-                   or bx.startswith(by + "/") and (not gy or glob_regex(y).match(bx) or "**" in y))
-            if not gx and not gy:
-                hit = x == y or x.startswith(y + "/") or y.startswith(x + "/")
-            if hit:
-                seen_pairs.add((a, b))
-                w.append(f"parts {a} and {b}: paths overlap ({x} / {y}); give each file one owner")
+    w.extend(overlap_warnings(parts, clean_path, glob_base, glob_regex))
     for p in parts:
         for ev in p.get("evidence") or []:
             if not EVIDENCE_RE.match(ev.strip()):
@@ -1028,35 +747,6 @@ def labels(m):
     return TEXT.get((m.get("style") or {}).get("lang") or m.get("lang") or "zh", TEXT["zh"])
 
 
-class R:
-    """Escaping + reference linking for user-visible text."""
-
-    def __init__(self, web, shas):
-        self.web, self.shas = web, shas
-
-    def __call__(self, s):
-        raw = "" if s is None else str(s)
-        links = []
-
-        def keep(m):  # long URLs become short labels; the full URL stays in the link
-            links.append(m.group(0))
-            return f"\x00{len(links) - 1}\x00"
-        raw = URL_RE.sub(keep, raw)
-        t = html.escape(raw)
-        t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
-        if self.web:
-            base = html.escape(self.web, quote=True)
-            t = re.sub(r"(?<![\w/&;])#(\d{1,6})\b",
-                       lambda m: f'<a href="{base}/issues/{m.group(1)}" target="_blank" rel="noopener">#{m.group(1)}</a>', t)
-            t = re.sub(r"\b([0-9a-f]{7,12})\b",
-                       lambda m: f'<a href="{base}/commit/{m.group(1)}" target="_blank" rel="noopener"><code>{m.group(1)}</code></a>'
-                       if m.group(1)[:7] in self.shas else m.group(0), t)
-        slug = "/".join(self.web.rstrip("/").split("/")[-2:]) if self.web else None
-        return re.sub(r"\x00(\d+)\x00", lambda m: (f'<a href="{html.escape(links[int(m.group(1))], quote=True)}" '
-                                                    f'target="_blank" rel="noopener" title="{html.escape(links[int(m.group(1))], quote=True)}">'
-                                                    f'{html.escape(short_url(links[int(m.group(1))], slug))}</a>'), t)
-
-
 def fmt_time(iso):
     try:
         return dt.datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone().strftime("%m-%d %H:%M")
@@ -1112,61 +802,6 @@ def link_of(obj, by_id, by_name):
     return None
 
 
-def parse_deadline(text, generated_at):
-    """Return an ISO timestamp, or None when the deadline is not a time we can count."""
-    if not text:
-        return None
-    s = str(text).strip()
-    try:
-        return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).isoformat(timespec="seconds")
-    except ValueError:
-        pass
-    base = None
-    if generated_at:
-        try:
-            base = dt.datetime.fromisoformat(str(generated_at).replace("Z", "+00:00"))
-        except ValueError:
-            base = None
-    if base is None:
-        base = dt.datetime.now().astimezone()
-    m = re.fullmatch(r"(\d{2})-(\d{2})\s+(\d{2}):(\d{2})", s)
-    if m:
-        mo, d, hh, mm = (int(x) for x in m.groups())
-        try:
-            return base.replace(month=mo, day=d, hour=hh, minute=mm, second=0, microsecond=0).isoformat(timespec="seconds")
-        except ValueError:
-            return None
-    m = re.fullmatch(r"(\d{2}):(\d{2})", s)
-    if m:
-        hh, mm = (int(x) for x in m.groups())
-        try:
-            return base.replace(hour=hh, minute=mm, second=0, microsecond=0).isoformat(timespec="seconds")
-        except ValueError:
-            return None
-    return None
-
-
-URL_RE = re.compile(r"https?://[^\s<>\"'`]+[^\s<>\"'`.,;:!?)\]）。，；]")
-
-
-def short_url(url, slug=None):
-    """A readable label for a long URL: owner/repo#12, a file path, run 123, or host/path."""
-    m = re.match(r"https?://[^/]+/([^/]+/[^/#?]+)/(pull|issues)/(\d+)", url)
-    if m:
-        return f"#{m.group(3)}" if m.group(1) == slug else f"{m.group(1).split('/')[1]}#{m.group(3)}"
-    m = re.match(r"https?://[^/]+/[^/]+/[^/]+/(?:blob|tree)/[^/]+/([^#?]+)", url)
-    if m:
-        return m.group(1)
-    m = re.match(r"https?://[^/]+/[^/]+/[^/]+/actions/runs/(\d+)", url)
-    if m:
-        return f"run {m.group(1)}"
-    m = re.match(r"https?://[^/]+/[^/]+/[^/]+/commit/([0-9a-f]{7})", url)
-    if m:
-        return m.group(1)
-    bare = re.sub(r"^https?://(www\.)?", "", url).rstrip("/")
-    return bare if len(bare) <= 48 else bare[:45] + "…"
-
-
 def classify_evidence(raw):
     s = str(raw).strip()
     if len(s) >= 2 and s[0] == "`" and s[-1] == "`":
@@ -1208,26 +843,6 @@ def peek_db(facts):
     for p in gh.get("prs") or []:
         prs[str(p.get("number"))] = p.get("title") or ""
     return {"issues": issues, "commits": commits, "prs": prs, "files": files}
-
-
-def unmapped_files(facts, parts):
-    """Files the next incremental pass cannot attach to a part."""
-    delta = (facts or {}).get("delta") or {}
-    raw = []
-    if isinstance(delta.get("unmapped_files"), list):
-        raw.extend(delta["unmapped_files"])
-    if isinstance(delta.get("worktree_changed"), list):
-        raw.extend(delta["worktree_changed"])
-    prefixes = [x.rstrip("*").rstrip("/") for p in parts for x in (p.get("paths") or []) if x]
-    out = []
-    for f in raw:
-        f = str(f).split(" -> ")[-1].strip().strip('"')
-        if not f or f in out:
-            continue
-        if any(f == x or f.startswith(x + "/") for x in prefixes):
-            continue
-        out.append(f)
-    return out[:40]
 
 
 def fork_decision(m):
@@ -1335,17 +950,16 @@ def frame_from(m):
 
 def build_frames(history_dir, current):
     """Previous snapshots plus the map being rendered. Change text is between neighbours."""
-    src = []
+    paths = []
     if history_dir and os.path.isdir(history_dir):
-        for name in sorted(os.listdir(history_dir)):
-            if not name.endswith(".json"):
-                continue
-            prev = load_json(os.path.join(history_dir, name))
-            if isinstance(prev, dict) and prev.get("parts"):
-                src.append(prev)
-    src.append(current)
+        paths = [os.path.join(history_dir, name) for name in sorted(os.listdir(history_dir))
+                 if name.endswith(".json")]
+    paths.append(None)  # current follows every saved snapshot
     frames, prev_m = [], None
-    for item in src:
+    for path in paths:
+        item = current if path is None else load_json(path)
+        if path is not None and (not isinstance(item, dict) or not item.get("parts")):
+            continue
         fr = frame_from(item)
         if prev_m is not None:
             _, lines = diff_maps(prev_m, item)
@@ -1356,9 +970,9 @@ def build_frames(history_dir, current):
             fr["changes"] = frames[-1]["changes"]
             frames[-1] = fr
         else:
-            frames.append(fr)
+            frames = frames[-7:] + [fr]  # retain only the last eight distinct updates
         prev_m = item
-    return frames[-8:]  # bound distinct updates, not repeated renderings of the same map
+    return frames
 
 
 def render_analysis(report, lang, collected_at=None):
@@ -1632,11 +1246,11 @@ def render_html(m, facts, marks, change_lines, style, prev_time, frames=None, an
                  f'<p class="nt">{who}{r(ns["title"])}</p>{why}'
                  + (f'<details><summary>{L["how"]}</summary>{how}{unl}</details>' if how or unl else "") + "</div></div>")
     side = []
-    answers = load_answers(out_dir_of(facts)) if facts else []
+    answer_for = answer_lookup(load_answers(out_dir_of(facts)) if facts else [], m.get("decisions") or [])
     if m.get("decisions"):
         qs = []
         for q, did in zip(m["decisions"], decision_keys(m["decisions"])):
-            ans = answer_for(q, answers, m["decisions"])
+            ans = answer_for(q)
             iso = parse_deadline(q.get("deadline"), m.get("generated_at"))
             prop = f' <span class="tag">{L["proposed"]}</span>' if q.get("proposed") else ""
             if q.get("reversible") is not True:
@@ -1674,7 +1288,7 @@ def render_html(m, facts, marks, change_lines, style, prev_time, frames=None, an
                 f'<form class="override-form" hidden>'
                 f'<input type="text" maxlength="240" aria-label="{attr(L["override"])}">'
                 f'<button type="submit">{html.escape(L["copy"])}</button></form></li>')
-        n_open = sum(1 for q in m["decisions"] if not answer_for(q, answers, m["decisions"]))
+        n_open = sum(1 for q in m["decisions"] if not answer_for(q))
         brief.append(f'<div class="brief-row decide"><span class="brief-k">{L["brief_wait"]}</span><div class="brief-v">'
                      f'<p class="nt">{n_open} {L["n_decisions"]}</p><ul>{"".join(qs)}</ul>'
                      f'<p class="hint">{html.escape(L["copy_hint"])}</p></div></div>')
@@ -1733,7 +1347,7 @@ def render_html(m, facts, marks, change_lines, style, prev_time, frames=None, an
         foot.append(f'{L["warnings"]}：' + r("; ".join(facts["warnings"])))
     footer = "".join(f"<p>{x}</p>" for x in foot)
 
-    expiring = sum(1 for q in (m.get("decisions") or []) if q.get("deadline") and not answer_for(q, answers, m["decisions"]))
+    expiring = sum(1 for q in (m.get("decisions") or []) if q.get("deadline") and not answer_for(q))
     pin_bits = [f'<b>{html.escape(L["you_are_here"])}</b>']
     if bottleneck_label:
         pin_bits.append(f'<span>{r(bottleneck_label)}</span>')
@@ -1852,7 +1466,7 @@ def render(repo, d):
             print(f"error: {e}")
         sys.exit(1)
     style = load_style(m)
-    m.setdefault("style", {})["lang"] = style["lang"]
+    m["style"] = {**(m.get("style") or {}), "lang": style["lang"]}
     m.setdefault("generated_at", now_iso())
     facts = load_json(os.path.join(d, "facts.json"))
     if isinstance(facts, dict):
@@ -2077,8 +1691,9 @@ def summary_records(repo, d):
     ns = m.get("next_step") if isinstance(m.get("next_step"), dict) else {}
     if ns.get("title"):
         lines.append(f"Next step ({ns.get('owner') or 'unassigned'}): {ns['title']}")
+    answer_for = answer_lookup(answers, m.get("decisions") or [])
     questions = [q for q in m.get("decisions") or []
-                 if isinstance(q, dict) and q.get("question") and not answer_for(q, answers, m["decisions"])]
+                 if isinstance(q, dict) and q.get("question") and not answer_for(q)]
     for q in questions[:4]:
         mode = f"default '{q.get('default')}' goes ahead {q.get('deadline')}" if q.get("deadline") and q.get("reversible") is True \
             else f"waits for the user (default '{q.get('default')}')"
@@ -2117,8 +1732,8 @@ def index_row(repo):
     cur = next((x for x in m.get("milestones") or [] if x.get("status") == "current"), None)
     rem = [x for x in m.get("remaining") or [] if x.get("status") != "done"]
     bn = next((n for n in (m.get("chain") or {}).get("nodes") or [] if n.get("bottleneck")), None)
-    answers = load_answers(d)
-    decisions = [q for q in m.get("decisions") or [] if not answer_for(q, answers, m["decisions"])]
+    answer_for = answer_lookup(load_answers(d), m.get("decisions") or [])
+    decisions = [q for q in m.get("decisions") or [] if not answer_for(q)]
     return {
         "repo": repo, "name": (m.get("project") or {}).get("name") or os.path.basename(repo),
         "page": os.path.join(d, "index.html"), "headline": m.get("headline") or "",
@@ -2212,10 +1827,6 @@ def cmd_index(a):
     print(f"index: {out}")
 
 
-def load_answers(d):
-    return answer_entries(load_json(os.path.join(d, "answers.json"), []))
-
-
 def cmd_answer(a):
     """Record the user's answer to a decision, so every agent (and background refreshes) can act on it."""
     repo = repo_root(a.repo)
@@ -2226,10 +1837,7 @@ def cmd_answer(a):
         sys.exit("pmap: no decision with that id in map.json; pass --question with the question text")
     entry = {"id": (q or {}).get("id") or a.id, "question": (q or {}).get("question") or a.question,
              "answer": a.answer, "at": now_iso()}
-    with locked(d):
-        answers = load_json(os.path.join(d, "answers.json"), []) or []
-        answers.append(entry)
-        dump_json(os.path.join(d, "answers.json"), answers)
+    append_answer(d, entry)
     print(f"recorded: {entry['question']} -> {entry['answer']}")
 
 
