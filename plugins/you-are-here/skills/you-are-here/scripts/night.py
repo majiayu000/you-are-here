@@ -53,16 +53,21 @@ def candidates(m, answers):
     chain = m.get("chain") or {}
     nodes = [n for n in chain.get("nodes") or [] if isinstance(n, dict)]
     node_by_id = {n.get("id"): n for n in nodes}
-    out, seen = [], set()
-    key = lambda text: "=" + str(text).strip().casefold()
+    by_title, seen = {}, set()
+    key = lambda text: str(text).strip().casefold()
 
     def add(item_id, title, detail, why_not):
-        if item_id in seen or key(title) in seen:  # the list and the chain often name the same work
+        # Keep the first id (often "next"), but also respect blockers on the same work in the list or chain.
+        same = by_title.get(key(title))
+        if same:
+            same["why_not"] = same["why_not"] or why_not
             return
-        seen.update((item_id, key(title)))
+        if item_id in seen:
+            return
+        seen.add(item_id)
         if not why_not and OUTWARD.search(title):
             why_not = "reaches other people or cannot be undone, so it stays yours"
-        out.append({"id": item_id, "title": title, "detail": detail, "why_not": why_not})
+        by_title[key(title)] = {"id": item_id, "title": title, "detail": detail, "why_not": why_not}
 
     def node_waits_for(node):
         if node.get("status") == "stuck":
@@ -105,7 +110,7 @@ def candidates(m, answers):
     for item in [x for x in m.get("remaining") or [] if isinstance(x, dict)] + nodes:
         if item.get("id") and item.get("label") and item.get("status") != "done":
             add(item["id"], item["label"], {k: item[k] for k in ("note", "sub") if item.get(k)}, waits_for(item))
-    return out
+    return list(by_title.values())
 
 
 def load_map(repo):
@@ -398,15 +403,23 @@ class Night:
         pmap.dump_json(os.path.join(self.dir, "result.json"), self.result)
         pmap.dump_json(os.path.join(self.d, "night.json"), self.result)
 
+    def stop_reason(self):
+        if STOP.is_set():
+            return "stopped by hand"
+        if time.time() >= self.until.timestamp():
+            return "the time you set"
+
     def clear_to_go(self):
         """Wait for the short window when that is all that is missing. None = go, else why the night ends."""
         while True:
-            if STOP.is_set():
-                return "stopped by hand"
-            if time.time() >= self.until.timestamp():
-                return "the time you set"
+            ends = self.stop_reason()
+            if ends:
+                return ends
             word, why, resume = self.verdict(self.read())
             self.save()
+            ends = self.stop_reason()
+            if ends:
+                return ends
             if word == "go":
                 print(f"budget: {why}", flush=True)
                 return None
@@ -435,13 +448,18 @@ class Night:
         self.result["jobs"].append(entry)
         self.save()
         print(f"\n{job['title']}\n  branch {tree.branch}", flush=True)
-        if args.setup:
+        ends = self.stop_reason()
+        if args.setup and not ends:
             with open(log_path, "ab") as log:
                 ok = subprocess.call(args.setup, shell=True, cwd=path, stdin=subprocess.DEVNULL, stdout=log, stderr=log) == 0
             if not ok:
                 entry.update(status="failed", note="your --setup command failed; see the log")
                 return None
-        spent, resumed, ends = 0.0, False, None
+            ends = self.stop_reason()
+        if ends:
+            entry.update(status="not_started", note=ends)
+            return ends
+        spent, resumed = 0.0, False
         while True:
             left = args.max_minutes * 60 - spent
             started = time.time()

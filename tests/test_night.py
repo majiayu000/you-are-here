@@ -137,6 +137,20 @@ class Picking(unittest.TestCase):
             m["next_step"]["owner"] = owner
             self.assertIsNotNone(self.why(m=m)["next"])
 
+    def test_next_step_keeps_blockers_from_the_same_work(self):
+        for title, other, reason in (("  IMPORT command ", "import", "waits for: Write the schema"),
+                                     ("CSV writer", "csv", "waits on your decision"),
+                                     ("Conflict rules", "clock", "your clock decision")):
+            with self.subTest(title=title):
+                m = project_map()
+                m["next_step"]["title"] = title
+                why = self.why(m=m)
+                self.assertNotIn(other, why)
+                self.assertIn(reason, why["next"] or "")
+        m = project_map()
+        m["next_step"]["title"] = "CSV writer"
+        self.assertIsNone(self.why([{"id": "fmt", "answer": "csv"}], m)["next"])
+
     def test_the_prompt_separates_made_and_open_decisions(self):
         job = night.candidates(project_map(), [])[0]
         text = night.prompt_for(job, project_map(), [], False)
@@ -144,6 +158,44 @@ class Picking(unittest.TestCase):
         text = night.prompt_for(job, project_map(), [{"id": "fmt", "answer": "json"}], True)
         self.assertIn('"answer": "json"', text)
         self.assertIn("cut off", text)
+
+
+@mock.patch.object(night, "STOP", new_callable=night.threading.Event)
+@mock.patch.object(night, "time")
+class StartChecks(unittest.TestCase):
+    def setUp(self):
+        self.args = night.argparse.Namespace(agent="codex", keep=25, keep_week=30, max_minutes=90,
+                                             until=pmap.dt.datetime.fromtimestamp(NOW + 60), setup="prepare")
+        self.runner = night.Night(".", ".", self.args, "unused")
+        self.runner.save = mock.Mock()
+
+    def test_stop_during_a_successful_budget_read(self, clock, stop):
+        clock.time.return_value = NOW
+
+        def read():
+            stop.set()
+            return quota.codex_budget_from(codex_limits())
+
+        self.runner.read = read
+        self.assertEqual(self.runner.clear_to_go(), "stopped by hand")
+
+    def test_deadline_during_setup_starts_no_agent(self, clock, _stop):
+        clock.time.return_value = NOW
+
+        def setup(*args, **kwargs):
+            clock.time.return_value = NOW + 60
+            return 0
+
+        m = project_map()
+        with mock.patch.object(night, "Worktree") as tree, mock.patch("builtins.open", mock.mock_open()), \
+                mock.patch.object(night.subprocess, "call", side_effect=setup) as prepare, \
+                mock.patch.object(night, "run_agent", side_effect=AssertionError("agent launched after deadline")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            reason = self.runner.work(night.candidates(m, [])[0], m, [], "base", self.args)
+        prepare.assert_called_once()
+        tree.return_value.commit.assert_not_called()
+        self.assertEqual(reason, "the time you set")
+        self.assertEqual(self.runner.result["jobs"][0]["status"], "not_started")
 
 
 class Report(unittest.TestCase):
