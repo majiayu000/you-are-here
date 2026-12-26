@@ -38,6 +38,7 @@ from pmap_staleness import check_staleness
 from pmap_links import R, URL_RE, short_url
 from pmap_unmapped import unmapped_files
 from pmap_validation import PART_STATUS, MS_STATUS, OWNERS, EDGE_KIND, parse_deadline, validate, overlap_warnings
+from pmap_night_panel import night_section
 
 SCHEMA_VERSION = 1
 EVIDENCE_RE = re.compile(r"^(#\d+|[0-9a-f]{7,40}|`[^`\n]+`|run:\d+|https?://\S+|[\w./-]+\.[A-Za-z0-9]{1,6})$")
@@ -1384,7 +1385,8 @@ def render_html(m, facts, marks, change_lines, style, prev_time, frames=None, an
     data = json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c")
     replay = (f'<section class="card replay-context" id="replay-context" hidden><h2>{L["replay_context"]}</h2>'
               f'<p class="muted">{L["replay_hint"]}</p><div id="replay-text"></div></section>')
-    body = (f'{pin}{head}{brief_html}{track}{replay}<div class="workspace grid"><div class="main">{chain}{remaining}{parts_html}</div>'
+    night = night_section(out_dir_of(facts) if facts else None, "zh" if L is TEXT["zh"] else "en")
+    body = (f'{pin}{head}{brief_html}{night}{track}{replay}<div class="workspace grid"><div class="main">{chain}{remaining}{parts_html}</div>'
             f'<aside class="aside">{"".join(side)}</aside></div>{render_analysis(analysis, "zh" if L is TEXT["zh"] else "en", (facts or {}).get("collected_at"))}'
             f'<footer class="footer"><details class="sources"><summary>{localized("查看依据与历史", "Evidence & history")}</summary>'
             f'<div class="source-content">{scrub}{details}<div class="foot">{footer}</div></div></details>'

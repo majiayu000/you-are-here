@@ -41,13 +41,21 @@ def dump_json(path, data):
 def locked(d, stale=900):
     """One collect/render at a time per output dir. A lock older than `stale` seconds is taken over."""
     lock = os.path.join(d, ".lock")
-    for _ in range(2):
+    busy_until = time.time() + 2
+    tries = 2
+    while tries:
         try:
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             os.write(fd, str(os.getpid()).encode())
             os.close(fd)
             break
+        except PermissionError:
+            # Windows refuses to open a file whose deletion is still pending: another run just released the lock.
+            if os.name != "nt" or time.time() >= busy_until:
+                raise
+            time.sleep(0.05)
         except FileExistsError:
+            tries -= 1
             try:
                 age = time.time() - os.path.getmtime(lock)
             except OSError:

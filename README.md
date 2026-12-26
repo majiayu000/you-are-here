@@ -84,6 +84,45 @@ Automatic refreshes are off until you turn them on for a repo:
 python3 <plugin>/skills/you-are-here/scripts/pmap.py auto on .   # or ask the agent to do it
 ```
 
+## Use what is left of your plan overnight
+
+Off unless you start it. Before bed, see what on the map could run without you, name the items, and go to sleep:
+
+```sh
+NIGHT="python3 <plugin>/skills/you-are-here/scripts/night.py"
+$NIGHT plan .                                                       # starts nothing
+$NIGHT run . --do next --do export-docs --agent codex --until 07:30 # one night, these items
+```
+
+In the morning the map has a "Last night" panel: what was done, what the agent says it checked, what it left for you
+to decide, how much of the plan it used, and the command that shows each change.
+
+- **Only what you settled.** It runs open map items you name with `--do`. It does not look for ideas. An item that
+  waits on an unfinished step or on a decision you have not answered cannot run, nor can one that merges, publishes
+  or deletes. Decisions you answered are passed on as they are.
+- **Only your plan.** It keeps 25% of the 5-hour window and 30% of the week for you (`--keep`, `--keep-week`; at least
+  5%), waits when only the 5-hour window is short, and stops otherwise. It does not start unless the provider itself
+  says paid usage is off: turn off usage credits for Claude; for Codex, the account must hold no credits. API keys are
+  removed from the agent's environment. These are checks between and during runs (Codex every minute, Claude every 10
+  minutes and whenever it reports a change), so a single run can go a little past the line you set.
+- **Only a branch.** Each item gets a worktree in `.project-map/night/` and a local `yah-night/...` branch from your last
+  commit. The agent runs in its CLI's own sandbox with no network, and git history is read-only to it; the runner makes
+  the commits. Nothing is pushed, merged or deleted. Review a branch before you run or merge it.
+- **No network** also means no package installs. If a project needs them, pass your own command:
+  `--setup "npm ci"`. It runs in each worktree before the agent, outside the sandbox.
+
+Needs Claude Code or Codex logged in to a plan, on macOS, Linux or WSL2 (on Linux, Claude's sandbox needs `bubblewrap`
+and `socat`). Grok is left out because its CLI gives no reading of what is left. Keep the machine awake yourself, for
+example with `caffeinate -i` in front of the command on macOS. Ctrl-C stops and saves. To drop a result, use
+`git worktree remove <folder>` and `git branch -D <branch>`.
+
+**Check your provider's terms first.** This runs the vendor's own CLI with your own login, one agent at a time, on work
+you chose. Whether that counts as normal use is the vendor's call:
+[Anthropic](https://code.claude.com/docs/en/legal-and-compliance) says plan limits "assume ordinary, individual usage"
+and may enforce that without notice, and its [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) restrict
+automated access except where it is explicitly permitted. [OpenAI](https://learn.chatgpt.com/docs/non-interactive-mode)
+documents `codex exec` for plan logins but recommends API keys for automation.
+
 ## How it stays up to date
 
 | When | What the plugin does |
@@ -116,7 +155,8 @@ you can also start the `you-are-here` subagent in the background from inside a s
 
 The same rules apply in every agent, so maps from Claude, Codex and Grok look and read the same.
 
-- The repo is read-only. The plugin and the agent write only `.project-map/`.
+- The repo is read-only. The plugin and the agent write only `.project-map/`. The one exception is a night run you
+  start yourself, which also adds local `yah-night/...` branches.
 - Every claim on a card links to evidence (a PR, a commit, a file, a CI run) or is marked
   *inferred*. Milestones the repo doesn't define are marked *proposed*.
 - **Done** means merged with nothing known left to verify. Previous verification remains evidence
