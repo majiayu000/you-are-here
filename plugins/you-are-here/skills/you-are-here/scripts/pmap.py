@@ -30,7 +30,7 @@ import urllib.parse
 from pmap_github_delta import GITHUB_LIMITS, github_delta
 from pmap_answers import (answer_entries, answer_for, answer_lookup, append_answer,
                           decision_for_answer, decision_keys, load_answers)
-from pmap_checklist import checklist, taskmaster_progress
+from pmap_checklist import checklist, newest_plans, taskmaster_progress
 from pmap_summary_times import pending_answers, recent_answers
 from pmap_storage import dump_json, load_json, locked, write_text
 from pmap_git_log import parse_commits
@@ -266,15 +266,14 @@ def taskmaster(path):
     return taskmaster_progress(load_json(path, encoding="utf-8-sig"))
 
 
-def collect_plans(repo):
-    """Plan files the project already keeps (spec-kit, Kiro, Taskmaster, ExecPlans, checklists)."""
-    plans = []
+def iter_plans(repo):
+    """Yield timestamped plans the project already keeps."""
     tm = os.path.join(repo, ".taskmaster", "tasks", "tasks.json")
     if os.path.isfile(tm):
         r = taskmaster(tm)
         if r:
-            plans.append((float("-inf"), {"source": "taskmaster", "path": ".taskmaster/tasks/tasks.json",
-                                          "done": r[0], "total": r[1], "open": r[2]}))
+            yield float("-inf"), {"source": "taskmaster", "path": ".taskmaster/tasks/tasks.json",
+                                 "done": r[0], "total": r[1], "open": r[2]}
     for root, dirs, files in os.walk(repo):
         rel_root = os.path.relpath(root, repo)
         depth = 0 if rel_root == "." else rel_root.count(os.sep) + 1
@@ -293,13 +292,12 @@ def collect_plans(repo):
             if r and r[1]:
                 stat = os.stat(full)
                 modified = dt.datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(timespec="minutes")
-                plans.append((stat.st_mtime_ns, {"source": kind, "path": rel, "done": r[0],
-                                                "total": r[1], "open": r[2], "modified": modified}))
-    plans = [p for _, p in sorted(plans, key=lambda entry: entry[0], reverse=True)[:30]]
-    for p in plans:
-        if p["done"] is None:
-            p["note"] = "no checkboxes: tasks listed as headings, completion tracked elsewhere"
-    return plans
+                yield stat.st_mtime_ns, {"source": kind, "path": rel, "done": r[0],
+                                         "total": r[1], "open": r[2], "modified": modified}
+
+
+def collect_plans(repo):
+    return newest_plans(iter_plans(repo))
 
 
 def plan_delta(old, new):
