@@ -27,13 +27,29 @@ def parse_commits(log):
         end = log.find("\0\0", pos)
         if end < 0:
             end = len(log)
-        files = log[pos + 1:end].split("\0") if end > pos else []
-        if files and not files[-1]:
-            files.pop()
-        if files and files[0].startswith("\n"):
-            files[0] = files[0][1:]
-        paths.update(files)
+        # Keep all unique attribution paths, but only the first 30 display
+        # paths. Split bounded chunks rather than a whole-commit
+        # substring and list, even for very large commits.
+        files, files_total = [], 0
+        offset = pos + 1
+        while offset < end:
+            # Split bounded chunks with a complete-path boundary; a single
+            # exceptionally long path may extend the chunk.
+            boundary = end
+            if end - offset > 65536:
+                boundary = log.find("\0", offset + 65536, end)
+                if boundary < 0:
+                    boundary = end
+            chunk = log[offset:boundary].split("\0")
+            if boundary == end and not chunk[-1]:
+                chunk.pop()
+            if not files_total and chunk and chunk[0].startswith("\n"):
+                chunk[0] = chunk[0][1:]
+            paths.update(chunk)
+            files.extend(chunk[:max(0, 30 - files_total)])
+            files_total += len(chunk)
+            offset = boundary + 1
         commits.append(dict(sha=sha, date=date, refs=decor, subject=subject,
-                            files=files[:30], files_total=len(files)))
+                            files=files, files_total=files_total))
         start = end + 1
     return commits, paths
