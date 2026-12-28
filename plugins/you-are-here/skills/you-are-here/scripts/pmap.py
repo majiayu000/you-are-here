@@ -34,7 +34,8 @@ from pmap_checklist import checklist, newest_plans, taskmaster_progress
 from pmap_summary_times import pending_answers, recent_answers
 from pmap_storage import dump_json, load_json, locked, write_text
 from pmap_git_log import parse_commits
-from pmap_staleness import TAG_DATE_FORMAT, TAG_NAME_FORMAT, check_staleness, ref_records
+from pmap_staleness import (TAG_DATE_FORMAT, TAG_NAME_FORMAT, check_staleness, ref_records,
+                            read_tag_names, collect_tag_snapshot, tag_delta, tag_baseline, format_tag_delta)
 from pmap_links import R, URL_RE, short_url
 from pmap_unmapped import unmapped_files
 from pmap_validation import PART_STATUS, MS_STATUS, OWNERS, EDGE_KIND, parse_deadline, validate, overlap_warnings
@@ -128,8 +129,7 @@ def ref_shas(repo):
 
 
 def tag_names(repo):
-    ok, out = git(repo, "for-each-ref", TAG_NAME_FORMAT, "refs/tags", strip=False)
-    return sorted(ref_records(out)) if ok else []
+    return read_tag_names(repo, git)
 
 
 def worktree(repo):
@@ -483,7 +483,7 @@ def collect(repo, d, no_gh):
         if any(v is not None for v in (facts["github"] or {}).values()):  # stamp only a collection that got something
             facts["github"]["collected_at"] = now_iso()
     fp = g.pop("_worktree_fp")
-    tags = tag_names(repo)
+    tags = collect_tag_snapshot(repo, tag_names, warnings)
     facts["plans"] = collect_plans(repo)
     since_render = state.get("last_render")
     answers = load_answers(d)
@@ -497,7 +497,7 @@ def collect(repo, d, no_gh):
         hits, unmapped = touched_parts(prev_map, sorted(set(g["changed_files"]) | set(wt or [])))
         facts["delta"] = {"touched_parts": hits, "unmapped_files": unmapped[:80],
                           "worktree_changed": wt[:80] if wt is not None else "unknown (no baseline yet)",
-                          "new_tags": sorted(set(tags) - set(baseline.get("tags") or [])) if "tags" in baseline else [],
+                          **tag_delta(baseline.get("tags"), tags),
                           "untouched_parts": [p.get("id") for p in prev_map.get("parts") or []
                                               if isinstance(p, dict) and p.get("id") not in hits]}
         if facts.get("github"):
@@ -510,7 +510,7 @@ def collect(repo, d, no_gh):
     github_baseline = dict(baseline.get("github") or {})
     github_baseline.update({k: v for k, v in (facts.get("github") or {}).items() if v is not None})
     dump_json(os.path.join(d, "pending_baseline.json"),
-              {"refs": ref_shas(repo), "tags": tags, "worktree_fp": fp, "github": github_baseline or None,
+              {"refs": ref_shas(repo), **tag_baseline(baseline, tags), "worktree_fp": fp, "github": github_baseline or None,
                "plans": [{k: p[k] for k in ("path", "done", "total")} for p in facts["plans"]]})
     facts["warnings"] = warnings
     dump_json(os.path.join(d, "facts.json"), facts)
@@ -526,7 +526,7 @@ def collect(repo, d, no_gh):
         wt = dl["worktree_changed"]
         print(f"touched parts: {dl['touched_parts'] or 'none'}; unmapped files: {len(dl['unmapped_files'])}; "
               f"worktree changed: {len(wt) if isinstance(wt, list) else wt}"
-              + (f"; new tags: {', '.join(dl['new_tags'])}" if dl["new_tags"] else ""))
+              + format_tag_delta(dl))
         if "github" in dl:
             print(f"github: {json.dumps(dl['github'], ensure_ascii=False)[:400]}")
         if dl.get("plans"):
