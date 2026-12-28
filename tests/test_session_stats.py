@@ -39,6 +39,29 @@ class SessionStatsTest(unittest.TestCase):
                         read(path)
                     self.assertEqual(str(error.exception), f'{path.resolve()}:3: expected a JSON object')
 
+    def test_nontext_request_ids_report_source_line(self):
+        for malformed in (['r1'], {'id': 'r1'}, 1, True, 0, False):
+            with self.subTest(id=malformed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                source = root / 'claude.jsonl'
+                usage = {'input_tokens': 10, 'output_tokens': 2}
+                put(source, [response('valid', usage), response(malformed, usage)])
+                with self.assertRaises(ValueError) as error:
+                    stats.claude_session(source)
+                self.assertEqual(str(error.exception), f'{source}:2: message.id must be a string')
+
+                run = root / 'codex.jsonl'
+                put(run, [
+                    {'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': 'selected'}},
+                    {'type': 'token_usage_record', 'payload': {'turn_id': 'selected',
+                        'response_id': 'valid', 'usage': usage}},
+                    {'type': 'token_usage_record', 'payload': {'turn_id': 'selected',
+                        'response_id': malformed, 'usage': usage}},
+                ])
+                with self.assertRaises(ValueError) as error:
+                    stats.codex_turn(run, 'selected')
+                self.assertEqual(str(error.exception), f'{run}:3: payload.response_id must be a string')
+
     def test_map_collection_binds_usage_to_the_invocation(self):
         with tempfile.TemporaryDirectory() as tmp:
             source, run = Path(tmp) / 's.jsonl', Path(tmp) / 'r.jsonl'
