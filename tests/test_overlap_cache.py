@@ -40,3 +40,23 @@ class OverlapCompiler(unittest.TestCase):
             # A new map requires a new local cache; no global retention.
             self.assertEqual(pmap.lint(m), expected)
             self.assertEqual(compile_glob.call_count, 4)
+
+    def test_overlapping_owner_groups_skip_repeated_path_comparisons(self):
+        class CountedOwner(str):
+            comparisons = 0
+
+            def __ge__(self, other):
+                CountedOwner.comparisons += 1
+                return super().__ge__(other)
+
+        first = CountedOwner("a")
+        second = CountedOwner("b")
+        paths = ["src/item-%04d.py" % n for n in range(256)]
+        m = map_for([{"id": first, "paths": paths},
+                     {"id": second, "paths": paths}])
+        self.assertEqual(pmap.lint(m), [
+            "parts a and b: paths overlap (src/item-0000.py / src/item-0000.py); give each file one owner",
+        ])
+        # Two owner groups, one comparison per group and source path, rather
+        # than comparing every source path to all 512 destination paths.
+        self.assertEqual(CountedOwner.comparisons, 1024)
