@@ -122,6 +122,8 @@ def claude_session(path):
             if kind != 'assistant' or message.get('model') == '<synthetic>':
                 continue
             key, usage = message.get('id'), message.get('usage')
+            if key is not None and not isinstance(key, str):
+                raise ValueError(f'{log}:{line}: message.id must be a string')
             if key and usage:
                 raw_usage += 1
                 model = message.get('model')
@@ -161,6 +163,8 @@ def codex_turn(path, turn_id):
             last_stamp = stamp
         if kind == 'token_usage_record' and data.get('turn_id') == turn_id:
             key = data.get('response_id')
+            if key is not None and not isinstance(key, str):
+                raise ValueError(f'{path}:{line}: payload.response_id must be a string')
             if key and data.get('usage'):
                 raw_usage += 1
                 # A late usage update belongs to the original response, not the newer model context.
