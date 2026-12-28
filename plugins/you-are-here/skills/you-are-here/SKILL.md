@@ -87,7 +87,7 @@ pr and run list). It writes only inside the output dir and holds a lock there wh
      Skim the source layout; you need enough to name the parts, not every file.
    - `incremental` mode: read the previous `map.json` and `facts.json → delta`. It lists
      `touched_parts` (new commits and uncommitted edits mapped onto each part's `paths`),
-     `unmapped_files`, `worktree_changed`, `new_tags`, `plans` (progress changes) and `github`
+     `unmapped_files`, `worktree_changed`, `new_tags` and `removed_tags` (local tag names), `plans` (progress changes) and `github`
      (changes to the listed open PRs and issues, plus new CI runs). The open lists are bounded:
      an item leaving the list is not proof of closure or merge, and an item returning after
      truncation is not necessarily newly opened. Require explicit state evidence before reporting
