@@ -1042,7 +1042,7 @@ def render_html(m, facts, marks, change_lines, style, prev_time, frames=None, an
     parts = m["parts"]
     by_id, by_name = part_indexes(parts)
     n_stuck = sum(p["status"] == "stuck" for p in parts)
-    stray = unmapped_files(facts, parts)
+    stray = unmapped_files(facts, parts, path_matcher)
     fork = fork_decision(m)
 
     # The accepted demo layout: compact identity, a prominent route, then the overview.
