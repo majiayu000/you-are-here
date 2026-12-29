@@ -28,6 +28,7 @@ import time
 import urllib.parse
 
 from pmap_github_delta import GITHUB_LIMITS, github_delta
+from pmap_graph import rank_columns
 from pmap_answers import (answer_entries, answer_for, answer_lookup, append_answer,
                           decision_for_answer, decision_keys, load_answers)
 from pmap_checklist import checklist, newest_plans, taskmaster_progress
@@ -866,12 +867,7 @@ def nodes_for(nodes, decision_id, option_index):
 def chain_row(nodes, edges, L, r, by_id, by_name, alt=False):
     # Prerequisites occupy columns; parallel work shares a column. Only supplied
     # edges become arrows, including branches and joins between non-neighbours.
-    ranks, columns = {}, {}
-    for n in nodes:
-        rank = max((ranks[e["from"]] + 1 for e in edges
-                    if e.get("to") == n["id"] and e.get("from") in ranks), default=0)
-        ranks[n["id"]] = rank
-        columns.setdefault(rank, []).append(n)
+    ranks, columns = rank_columns(nodes, edges)
     width, height, gap, row_gap, pad = 174, 126, 54, 36, 24
     # Reserve enough lines for existing Chinese/Latin labels, instead of clipping
     # longer real project descriptions to the dimensions of a short demo label.
