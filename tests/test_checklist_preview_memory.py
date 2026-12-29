@@ -34,7 +34,7 @@ class ChecklistPreviewMemory(unittest.TestCase):
                         peak = tracemalloc.get_traced_memory()[1]
                     finally:
                         tracemalloc.stop()
-                print("checkbox parser scratch bytes:", unit, peak)
+                print("checkbox parser scratch bytes:", ascii(unit), peak)
                 self.assertEqual(result, (1, 2, [title[:100]]))
                 self.assertLess(peak, 20000)
 
