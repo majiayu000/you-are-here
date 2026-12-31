@@ -25,7 +25,7 @@ def checklist(path):
                     if re.match(r"^ {0,3}<!--", line):
                         comment = "-->" not in line
                         continue
-                marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line.rstrip("\r\n"))
+                marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
                 if marker:
                     mark, suffix = marker.groups()
                     if fence is None:
@@ -49,7 +49,8 @@ def checklist(path):
                 if mm.group(1) in "xX":
                     done += 1
                 elif len(open_items) < 8:
-                    open_items.append(mm.group(2)[:100])
+                    start, end = mm.span(2)
+                    open_items.append(line[start:min(start + 100, end)])
     except OSError:
         return None
     if not total and heading_count:
