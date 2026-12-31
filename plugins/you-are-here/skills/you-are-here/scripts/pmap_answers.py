@@ -57,6 +57,9 @@ def answer_lookup(answers, decisions):
             if first.setdefault(question, id(q)) != id(q):
                 duplicates.add(question)
 
+    # Pair lookups are only reached via a positional alias in this map.
+    # Histories can contain many old IDs that cannot match any such alias.
+    positional_ids = {key for key in positional.values() if isinstance(key, str)}
     by_id, by_text, by_pair = {}, {}, {}
     missing = (-1, None)
     for index, answer in enumerate(answers):
@@ -68,7 +71,7 @@ def answer_lookup(answers, decisions):
         if isinstance(text, str):
             text = text.strip()
             by_text[text] = hit
-            if isinstance(aid, str):
+            if isinstance(aid, str) and aid in positional_ids:
                 by_pair[aid, text] = hit
 
     def lookup(q):
