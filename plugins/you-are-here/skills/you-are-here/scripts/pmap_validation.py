@@ -255,23 +255,35 @@ def overlap_warnings(parts, clean_path, glob_base, glob_regex):
     """Lint path ownership in display order, compiling each needed glob once per map."""
     w = []
     compile_glob = lru_cache(maxsize=None)(glob_regex)
-    owners = []
+    # Retain part order and path order, but skip whole same-owner and already
+    # reported groups instead of comparing each path in those groups again.
+    groups = []
     for p in parts:
+        paths = []
         for x in p.get("paths") or []:
             x = clean_path(x)
-            owners.append((x, glob_base(x), any(c in x for c in "*?["), p["id"]))
+            paths.append((x, glob_base(x), any(c in x for c in "*?[")))
+        if paths:
+            groups.append((p["id"], paths))
     seen_pairs = set()
-    for x, bx, gx, a in owners:
-        for y, by, gy, b in owners:
-            if a >= b or (a, b) in seen_pairs or not bx or not by:
+    for a, paths in groups:
+        for x, bx, gx in paths:
+            if not bx:
                 continue
-            # literal paths: one contains the other. With a glob: the other's base lies inside its base
-            # and the glob could reach it. Two globs in the same base are reported, to be safe.
-            hit = (bx == by or by.startswith(bx + "/") and (not gx or compile_glob(x).match(by) or "**" in x)
-                   or bx.startswith(by + "/") and (not gy or compile_glob(y).match(bx) or "**" in y))
-            if not gx and not gy:
-                hit = x == y or x.startswith(y + "/") or y.startswith(x + "/")
-            if hit:
-                seen_pairs.add((a, b))
-                w.append(f"parts {a} and {b}: paths overlap ({x} / {y}); give each file one owner")
+            for b, other_paths in groups:
+                if a >= b or (a, b) in seen_pairs:
+                    continue
+                for y, by, gy in other_paths:
+                    if not by:
+                        continue
+                    # literal paths: one contains the other. With a glob: the other's base lies inside its base
+                    # and the glob could reach it. Two globs in the same base are reported, to be safe.
+                    hit = (bx == by or by.startswith(bx + "/") and (not gx or compile_glob(x).match(by) or "**" in x)
+                           or bx.startswith(by + "/") and (not gy or compile_glob(y).match(bx) or "**" in y))
+                    if not gx and not gy:
+                        hit = x == y or x.startswith(y + "/") or y.startswith(x + "/")
+                    if hit:
+                        seen_pairs.add((a, b))
+                        w.append(f"parts {a} and {b}: paths overlap ({x} / {y}); give each file one owner")
+                        break
     return w
