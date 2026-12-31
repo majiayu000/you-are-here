@@ -96,9 +96,12 @@ def refresh_page(d):
             page = f.read()
     except OSError:
         return False
-    if BEGIN not in page or END not in page:
+    begin = page.find(BEGIN)
+    end = page.find(END, begin + len(BEGIN)) if begin >= 0 else -1
+    if end < 0:
         return False
     lang = "en" if re.search(r'<html lang="en"', page) else "zh"
-    head, rest = page.split(BEGIN, 1)
-    write_text(path, head + night_section(d, lang) + rest.split(END, 1)[1])
+    # Slice the surviving regions once, without retaining a second copy of
+    # the entire suffix from splitting at the opening marker.
+    write_text(path, "".join((page[:begin], night_section(d, lang), page[end + len(END):])))
     return True
